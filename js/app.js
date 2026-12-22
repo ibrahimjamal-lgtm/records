@@ -1,0 +1,2276 @@
+﻿/* SNU Greenhouse Farm Records — user interface.
+   Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
+
+const APP_VERSION = '1.5.7';
+// Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
+const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
+const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
+
+/* ---------- small helpers ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => ymd(new Date());
+const nowHM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
+const fmt = (n, d = 1) => n == null ? '–' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d });
+function niceDate(s) {
+  if (!s) return '';
+  const d = parseYmd(s);
+  const t = today();
+  if (s === t) return 'Today';
+  if (s === addDays(t, -1)) return 'Yesterday';
+  if (s === addDays(t, 1)) return 'Tomorrow';
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+}
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('show'), ms);
+}
+const records = () => S.items.filter(i => i.kind === 'record' && !i.deleted);
+const tasks = () => S.items.filter(i => i.kind === 'task' && !i.deleted);
+const dones = () => S.items.filter(i => i.kind === 'done' && !i.deleted);
+const isDone = (taskId, day) => S.items.some(i => i.id === doneId(taskId, day) && !i.deleted);
+const ghMatch = (itemGh, filter) => filter === 'all' || !itemGh || itemGh === 'All' || itemGh === filter;
+const isSup = () => S.settings && S.settings.role === 'supervisor';
+const isMain = () => isSup() && !!S.settings.main;
+/* The intern leader plans and assigns tasks too (and may change only the tasks they made). */
+const isLeader = () => !isSup() && !!(S.settings && S.settings.leader);
+const canPlan = () => isSup() || isLeader();
+const canEditTask = t => isSup() || (isLeader() && (!t || !t.owner || t.owner === S.settings.username));
+const isMine = t => taskIsFor(t, S.settings.username);
+const roleLabel = () => isMain() ? '⭐ Main supervisor' : isSup() ? '🔑 Supervisor' : isLeader() ? '🎖️ Intern leader' : '🧑‍🌾 Intern';
+const teamName = u => ((S.team || []).find(x => x.username === u) || {}).name || u;
+/* Who a task is for, in words. */
+function assigneeText(t) {
+  const a = t.data.assignees;
+  if (!Array.isArray(a) || !a.length) return t.data.assignee || 'Everyone';
+  if (a.includes('*')) return 'Everyone';
+  return a.map(u => u === S.settings.username ? 'you' : teamName(u)).join(', ');
+}
+function avatarHtml(name, photo, cls = '') {
+  if (photo) return `<img class="avatar ${cls}" src="${esc(photo)}" alt="">`;
+  const ini = String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  return `<span class="avatar ${cls}" aria-hidden="true">${esc(ini || '?')}</span>`;
+}
+function agoText(ms) {
+  if (!ms) return 'never';
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60);
+  if (h < 24) return h + ' hour' + (h > 1 ? 's' : '') + ' ago';
+  const d = Math.round(h / 24);
+  return d === 1 ? 'yesterday' : d + ' days ago';
+}
+function activityHtml(u) {
+  if (!u.lastSeen) return '<span class="act off">⚪ never used the app</span>';
+  const fresh = Date.now() - u.lastSeen < (u.activeMinutes || 6) * 60000;
+  return fresh ? '<span class="act on">🟢 active now</span>' : `<span class="act">⚪ last active ${esc(agoText(u.lastSeen))} <small>(${esc(new Date(u.lastSeen).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))})</small></span>`;
+}
+
+/* ---------- crop water need (FAO-56 style) and VPD ---------- */
+// SNU cucumber crop stages (set by the supervisor, 2026-12-22), by days after sowing.
+// Each stage has its own crop coefficient Kc: sowing smallest, vegetative small, flowering medium, fruiting highest.
+// Default Kc values follow FAO-56 cucumber (0.6 initial → 1.0 mid-season); the supervisor can change them in Farm settings.
+const CROP_STAGES = [
+  { key: 'sowing', icon: '🌱', label: 'Sowing & germination', from: 0, to: 9, kc: 0.4, water: 'smallest',
+    tip: 'Keep the soil just moist: short, light watering. Too much water rots seeds and seedlings.' },
+  { key: 'veg', icon: '🌿', label: 'Vegetative', from: 10, to: 29, kc: 0.6, water: 'small',
+    tip: 'Roots and leaves are growing: small amounts, keep the root zone moist but not wet.' },
+  { key: 'flower', icon: '🌼', label: 'Flowering', from: 30, to: 44, kc: 0.85, water: 'medium',
+    tip: 'Even watering every day — dry spells now drop flowers.' },
+  { key: 'fruit', icon: '🥒', label: 'Flowering & fruiting', from: 45, to: Infinity, kc: 1.0, water: 'highest',
+    tip: 'Highest water need: never let the soil dry out, or fruits become bitter and bent.' }
+];
+const STAGE_BY_KEY = Object.fromEntries(CROP_STAGES.map(s => [s.key, s]));
+function stageKc(key) { const v = Number((S.settings.kcStages || {})[key]); return v > 0 ? v : STAGE_BY_KEY[key].kc; }
+function cropStage(gh, day) {
+  const sow = (S.settings.sowing || {})[gh];
+  if (!sow) return null;
+  const das = daysBetween(sow, day);
+  if (das < 0) return { das, stage: null };
+  return { das, stage: CROP_STAGES.find(s => das >= s.from && das <= s.to) };
+}
+function cropKc(gh, day) {
+  const c = cropStage(gh, day);
+  if (!c) return { kc: stageKc('fruit'), stage: 'fruiting assumed (sowing date not set)', das: null, st: null };
+  if (!c.stage) return { kc: 0, stage: 'not sown yet', das: c.das, st: null };
+  return { kc: stageKc(c.stage.key), stage: c.stage.label.toLowerCase(), das: c.das, st: c.stage };
+}
+/* Fertilizer need per stage — Haifa Group crop guide, greenhouse cucumber in soil (kg/ha/day of N, P2O5, K2O; CaO, MgO).
+   Their stages: establishment · vegetative→flowering · flowering→fruit set · fruit set→harvest, matched to the SNU stages. */
+const FERT_STAGE = {
+  sowing: { n: 1.0, p: 1.0, k: 1.0, note: 'Base fertilizer in the soil before sowing feeds the seedlings. Start light feeding after the first true leaves. Low strength only — young roots burn easily.' },
+  veg:    { n: 2.0, p: 1.0, k: 2.0, note: 'Nitrogen and potassium equal (1 : 1) for leaves and roots; phosphorus for root growth.' },
+  flower: { n: 2.5, p: 1.0, k: 3.5, note: 'More potassium than nitrogen (about 1 : 1.4). Magnesium all season.' },
+  fruit:  { n: 3.5, p: 0, k: 4.5, ca: [2, 4], mg: [0.4, 0.6], note: 'Highest feeding: more potassium than nitrogen (about 1 : 1.3), little or no phosphorus, add calcium from fruit set to the end of harvest, magnesium all season.' }
+};
+const gPerGh = kgHa => Math.round(kgHa * (Number(S.settings.area) || 240) / 10);   // kg/ha → g per greenhouse
+function fertNowHtml(gh, day) {
+  const c = cropStage(gh, day || today());
+  if (!c || !c.stage) return '';
+  const f = FERT_STAGE[c.stage.key];
+  return `🧪 ${c.stage.icon} ${esc(c.stage.label)} (day ${c.das}): guide ≈ N ${gPerGh(f.n)} g · P₂O₅ ${f.p ? gPerGh(f.p) + ' g' : 'little or none'} · K₂O ${gPerGh(f.k)} g${f.ca ? ` · CaO ${gPerGh(f.ca[0])}–${gPerGh(f.ca[1])} g` : ''} per greenhouse per day.`;
+}
+const stageHtml = k => k.st ? `${k.st.icon} <b>${esc(k.st.label)}</b> (day ${k.das}) — ${k.st.water} watering` : '';
+const DRIP_EFF = 0.9;   // drip application efficiency
+function waterNeed(gh, day, et0) {
+  const k = cropKc(gh, day);
+  const s = S.settings;
+  const net = et0 * k.kc * (Number(s.ghFactor) || 0.7) * (Number(s.area) || 240);   // mm × m² = litres
+  const gross = net / DRIP_EFF;
+  const lph = (Number(s.emitters) || 864) * (Number(s.flow) || 1.56);
+  return { k, net, gross, minutes: gross / lph * 60, lph };
+}
+const litresOf = r => num(r.data.litres) ?? (num(r.data.minutes) != null ? S.settings.emitters * S.settings.flow * r.data.minutes / 60 : 0);
+function appliedOn(gh, day) {
+  const l = records().filter(r => r.type === 'irrigation' && r.date === day && r.gh === gh);
+  return { litres: l.reduce((a, r) => a + litresOf(r), 0), n: l.length };
+}
+function plannedMinutes(gh, day) {
+  return occurrencesOn(tasks(), day).filter(t => t.data.cat === 'irrigation' && (!t.gh || t.gh === 'All' || t.gh === gh))
+    .reduce((a, t) => a + (Number((t.data.prefill || {}).minutes) || 0), 0);
+}
+function et0For(day) {
+  const r = S.items.find(i => i.id === 'wx_' + day && !i.deleted);
+  return r && num(r.data.et0) != null ? num(r.data.et0) : null;
+}
+const svp = T => 0.6108 * Math.exp(17.27 * T / (T + 237.3));    // kPa
+const vpdKpa = (T, rh) => Math.max(0, svp(T) * (1 - rh / 100));
+// Daytime guide for greenhouse cucumber (about 0.75–1.35 kPa good). A guideline: adjust with experience.
+function vpdBand(v) {
+  if (v < 0.4) return { icon: '🔴', word: 'very humid', cls: 'bad', tip: 'Very humid air: high risk of mildew and other leaf diseases. Open vents and side nets, do not wet the leaves, scout under the leaves.' };
+  if (v < 0.75) return { icon: '🟡', word: 'humid', cls: 'warn', tip: 'Humid air: plants take up less water and nutrients; disease risk rises. Ventilate and keep air moving.' };
+  if (v <= 1.35) return { icon: '🟢', word: 'good', cls: '', tip: '' };
+  if (v <= 2.0) return { icon: '🟡', word: 'dry', cls: 'warn', tip: 'Dry air: plants lose water fast. Make sure irrigation runs on time; shade and ventilate at noon.' };
+  return { icon: '🔴', word: 'very dry / hot', cls: 'bad', tip: 'Very dry, hot air: heat and water stress. Shade, open all vents, do not skip the noon irrigation, check for wilting.' };
+}
+/* Interns may change only their own records; supervisors may change everything. */
+const isAuto = r => !!(TYPE_BY_KEY[r.type] || {}).auto;   // e.g. automatic weather: nobody edits it
+const canEdit = r => !isAuto(r) && (isSup() || (r.owner ? r.owner === S.settings.username : r.by === S.settings.user));
+const supOnly = what => `<div class="card"><h2>🔒 Supervisor only</h2><p class="muted">${esc(what)} is done by the supervisor. Ask your supervisor if something needs changing.</p><a class="btn" href="#/today">Back to Today</a></div>`;
+
+async function reload() { S.items = await DB.everything(); S.team = await DB.metaGet('team', []); updateSyncPill(); }
+
+async function saveItem(item) {
+  item.updatedAt = Date.now();
+  item.synced = 0;
+  if (!item.createdAt) item.createdAt = item.updatedAt;
+  if (!item.by) item.by = S.settings.user;
+  if (!item.owner) item.owner = S.settings.username;
+  await DB.put(item);
+  const i = S.items.findIndex(x => x.id === item.id);
+  if (i >= 0) S.items[i] = item; else S.items.push(item);
+  updateSyncPill();
+  scheduleSync();
+  return item;
+}
+
+/* ---------- sync ---------- */
+let _syncTimer = null;
+function scheduleSync(delay = 1500) {
+  clearTimeout(_syncTimer);
+  _syncTimer = setTimeout(() => doSync(false), delay);
+}
+async function doSync(manual) {
+  if (!S.settings.token) return;
+  if (!navigator.onLine) { if (manual) toast('No internet. Records are safe on this phone and will sync later.'); updateSyncPill(); return; }
+  const pill = $('#syncPill');
+  pill.textContent = '⟳ Syncing…';
+  try {
+    const before = JSON.stringify([S.settings.greenhouses, S.settings.emitters, S.settings.flow]);
+    const r = await Sync.run();
+    S.settings = await getSettings();
+    await reload();
+    if (manual && !r.skipped) toast(`Synced ✔  sent ${r.pushed}, received ${r.pulled}`);
+    const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('form');
+    if ((r.pulled || before !== JSON.stringify([S.settings.greenhouses, S.settings.emitters, S.settings.flow])) && !typing) route();
+  } catch (e) {
+    if (e.code === 'auth' || e.code === 'disabled') { await loginLost(e); return; }
+    if ('serviceWorker' in navigator && S.reg && S.reg.sync) { try { await S.reg.sync.register('push-records'); } catch (_) {} }
+    if (manual) toast(/fetch|network|load failed/i.test(e.message) ? 'No connection to the sync server. Your records are safe on this phone; they will sync later.' : 'Sync failed: ' + e.message, 5000);
+  }
+  updateSyncPill();
+}
+async function updateSyncPill() {
+  const pill = $('#syncPill');
+  if (!pill) return;
+  const pending = S.items.filter(i => i.synced === 0).length;
+  const err = await DB.metaGet('lastSyncError', '');
+  pill.className = 'pill';
+  if (!S.settings || !S.settings.token) { pill.textContent = pending ? `🔒 ${pending} waiting · log in` : '🔒 Not logged in'; pill.classList.add(pending ? 'pending' : 'offline'); return; }
+  if (!navigator.onLine) { pill.textContent = pending ? `Offline · ${pending} waiting` : 'Offline'; pill.classList.add('offline'); return; }
+  if (err && pending && /fetch|network|load failed/i.test(err)) { pill.textContent = `📶 No signal · ${pending} waiting`; pill.classList.add('offline'); return; }
+  if (err && pending) { pill.textContent = `⚠ ${pending} not synced`; pill.classList.add('error'); pill.title = err; return; }
+  if (pending) { pill.textContent = `⟳ ${pending} to sync`; pill.classList.add('pending'); return; }
+  pill.textContent = '✔ Synced'; pill.classList.add('ok');
+}
+
+/* ---------- back / forward (installed app has no browser buttons) ---------- */
+// Track our place in the app's own history to know when back/forward can go anywhere.
+let _navPos = -1, _navMax = 0;
+function trackNav() {
+  const st = history.state;
+  if (st && typeof st.pos === 'number') _navPos = st.pos;               // back / forward / re-render
+  else { _navPos += 1; _navMax = _navPos; history.replaceState({ pos: _navPos }, ''); } // a new page
+  if (_navPos > _navMax) _navMax = _navPos;
+  const b = $('[data-action="nav-back"]'), f = $('[data-action="nav-fwd"]');
+  if (b) b.disabled = _navPos === 0 && (!location.hash || location.hash === '#/today');
+  if (f) f.disabled = _navPos >= _navMax;
+}
+
+/* ---------- router ---------- */
+function route() {
+  trackNav();
+  const hash = location.hash || '#/today';
+  const [path, query] = hash.slice(2).split('?');
+  const parts = path.split('/');
+  const params = Object.fromEntries(new URLSearchParams(query || ''));
+  // Navigation depends on the role: supervisors get Reports, interns get the Guide.
+  const last = $('.bottomnav a:last-child');
+  if (isSup()) { last.href = '#/reports'; last.dataset.nav = 'reports'; last.innerHTML = '<span>📊</span>Reports'; }
+  else { last.href = '#/help'; last.dataset.nav = 'help'; last.innerHTML = '<span>❓</span>Guide'; }
+  $('.bottomnav').style.display = S.settings.token ? '' : 'none';
+  $$('.bottomnav a').forEach(a => a.classList.toggle('active', a.dataset.nav === parts[0] || (parts[0] === '' && a.dataset.nav === 'today')));
+  const view = $('#view');
+  if (!S.settings.token && parts[0] !== 'help' && parts[0] !== 'install') { view.innerHTML = renderLogin(); window.scrollTo(0, 0); return; }
+  let html;
+  switch (parts[0]) {
+    case 'records': html = renderRecords(); break;
+    case 'new': html = parts[1] ? renderForm(parts[1], null, params) : renderPicker(); break;
+    case 'edit': html = renderForm(null, parts[1], params); break;
+    case 'view': html = renderView(parts[1]); break;
+    case 'schedule': html = renderSchedule(); break;
+    case 'task': {
+      const t = parts[1] && parts[1] !== 'new' ? S.items.find(i => i.id === parts[1]) : null;
+      html = !canPlan() ? supOnly('Planning and changing tasks') : t && !canEditTask(t) ? supOnly('Changing a task the supervisor planned') : renderTaskForm(parts[1], params);
+      break;
+    }
+    case 'team': html = renderTeam(); break;
+    case 'template': html = isSup() ? renderTemplate() : supOnly('Loading the season plan'); break;
+    case 'reports': html = isSup() ? renderReports() : supOnly('Reports and data downloads'); break;
+    case 'settings': html = isSup() ? renderAdmin() : renderAccount(); break;
+    case 'help': html = renderHelp(); break;
+    case 'install': html = renderInstall(); break;
+    default: html = renderToday();
+  }
+  view.innerHTML = html;
+  if (parts[0] === 'new' && parts[1] || parts[0] === 'edit') afterFormRender();
+  if (parts[0] === 'task' && $('form[data-form="task"]')) syncRepeatFields($('form[data-form="task"]'));
+  if (parts[0] === 'settings' && isMain()) loadUsers();
+  if (parts[0] === 'team') loadTeam();
+  if ($('#wxBox')) fillWeather();
+  loadPhotos();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- login ---------- */
+function renderLogin() {
+  const hasUrl = !!S.settings.syncUrl;
+  const role = localStorage.getItem('loginRole') || 'intern';
+  const opt = (v, icon, label) => `<label class="roleopt"><input type="radio" name="role" value="${v}" ${role === v ? 'checked' : ''}><span>${icon}<b>${label}</b></span></label>`;
+  return `
+  <div class="welcome"><img src="icons/icon.svg" alt=""><h1>SNU Greenhouse Records</h1>
+  <p class="muted">You need internet to log in the first time; after that the app works offline.</p></div>
+  ${installBanner('login')}
+  <form class="card" data-form="login" autocomplete="on">
+    <div class="field"><label>Log in as</label><div class="roles">${opt('intern', '🧑‍🌾', 'Intern')}${opt('supervisor', '🔑', 'Supervisor')}</div></div>
+    <div class="field"><label class="req" for="l_user">Username</label><input id="l_user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+    <div class="field"><label class="req" for="l_pw">Password</label><input id="l_pw" name="password" type="password" autocomplete="current-password" required></div>
+    <button class="btn primary block" type="submit">Log in</button>
+    <p style="text-align:center;margin:.6rem 0 0"><button type="button" class="btn small" data-action="forgot-pw">Forgot password?</button></p>
+    ${hasUrl ? '' : `<div class="alert warn" style="margin-top:.6rem">This copy of the app is not connected to the team server yet. Contact the main supervisor.</div>`}
+  </form>
+  <p style="text-align:center"><a href="#/help">❓ How to use the app</a></p>
+  ${contactHtml(true)}`;
+}
+async function submitLogin(form) {
+  const username = form.elements.username.value.trim().toLowerCase();
+  const password = form.elements.password.value;
+  const chosenRole = (form.querySelector('input[name=role]:checked') || {}).value || 'intern';
+  localStorage.setItem('loginRole', chosenRole);
+  // The server link is built into the app (js/config.js) or comes from a setup link.
+  const url = (S.settings.syncUrl || '').trim();
+  if (!url) { toast(`This app is not connected to the team server yet. Contact ${HELP_CONTACT.name}, ${phoneNice(HELP_CONTACT.phone)}.`, 6000); return; }
+  if (!navigator.onLine) { toast('You need internet to log in the first time.'); return; }
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true; btn.textContent = 'Logging in…';
+  try {
+    const r = await Sync.login(url, username, password);
+    if (r.user.role !== chosenRole) {
+      // Wrong choice: close the new session at once and say which one to pick.
+      Sync.post(url, { action: 'logout', token: r.token }).catch(() => {});
+      const other = r.user.role === 'supervisor' ? 'Supervisor' : 'Intern';
+      toast(`This is ${r.user.role === 'supervisor' ? 'a supervisor' : 'an intern'} login. Choose "${other}" and log in again.`, 6000);
+      return;
+    }
+    const pending = S.items.filter(i => i.synced === 0);
+    if (pending.length && S.settings.username && S.settings.username !== r.user.username) {
+      toast(`${pending.length} unsent record(s) from ${S.settings.user} are on this phone; they will be sent under their name.`, 5000);
+    }
+    if (S.settings.username !== r.user.username) await DB.metaSet('lastPull', 0);
+    Object.assign(S.settings, { syncUrl: url, token: r.token, username: r.user.username, user: r.user.name, role: r.user.role, main: !!r.user.main, leader: !!r.user.leader, photo: r.user.photo || '', expires: r.user.expires || '' });
+    applyConfig(S.settings, r.config);
+    await saveSettings(S.settings);
+    toast(`Welcome, ${r.user.name} (${r.user.main ? 'main supervisor' : r.user.leader ? 'intern leader' : r.user.role})`);
+    location.hash = '#/today';
+    route();
+    doSync(false);
+  } catch (e) {
+    toast(/fetch|network|load failed/i.test(e.message) ? 'Cannot reach the server. Check the internet and the sync link.' : e.message, 5000);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Log in';
+  }
+}
+/* The server refused our session (logged out elsewhere, new password, or blocked). */
+async function loginLost(e) {
+  if (e.code === 'disabled') {
+    // Blocked: remove the team's records from this phone, keep only what was not sent yet.
+    for (const it of S.items) if (it.synced !== 0) await DB.del(it.id);
+    await DB.metaSet('lastPull', 0);
+  }
+  S.settings.token = '';
+  await saveSettings(S.settings);
+  await reload();
+  toast(e.message + (S.items.some(i => i.synced === 0) ? ' Unsent records are kept on this phone.' : ''), 6000);
+  route();
+}
+async function logout() {
+  let pending = S.items.filter(i => i.synced === 0).length;
+  if (pending && navigator.onLine) { await doSync(false); pending = S.items.filter(i => i.synced === 0).length; }
+  if (pending) { toast(`${pending} record(s) are not sent yet. Connect to the internet and sync before logging out, or they would be lost.`, 6000); return; }
+  if (!confirm('Log out? The team records are removed from this phone (they stay safe in the Google Sheet).')) return;
+  try { await Sync.api('logout', { token: S.settings.token }); } catch (_) { /* offline: the session expires by itself */ }
+  const keep = { syncUrl: S.settings.syncUrl };
+  await DB.clearAll();
+  Object.keys(localStorage).filter(k => k.startsWith('notif_')).forEach(k => localStorage.removeItem(k));
+  await saveSettings(Object.assign({}, DEFAULT_SETTINGS, keep));
+  location.hash = '#/today';
+  location.reload();
+}
+
+/* ---------- private photos (fetched from the server after login) ---------- */
+const _photoCache = {};
+async function loadPhotos() {
+  for (const img of $$('img[data-drive]')) {
+    const ref = img.dataset.drive;
+    if (_photoCache[ref]) { img.src = _photoCache[ref]; continue; }
+    if (!navigator.onLine) { img.alt = 'Photo — visible when online'; continue; }
+    try { const r = await Sync.api('photo', { ref }); _photoCache[ref] = r.dataUrl; img.src = r.dataUrl; }
+    catch (e) { img.alt = 'Photo could not be loaded'; }
+  }
+}
+const photoTag = v => String(v).startsWith('drive:') ? `<img class="photo-prev" data-drive="${esc(v)}" alt="Loading photo…">` : `<img class="photo-prev" src="${esc(v)}" alt="Photo">`;
+
+/* ---------- TODAY ---------- */
+function activePhi(gh, day = today()) {
+  return records().filter(r => r.type === 'spray' && ghMatch(r.gh, gh) && r.date <= day && r.data.phi != null && r.data.phi !== '' && addDays(r.date, Number(r.data.phi)) > day);
+}
+function renderToday() {
+  const day = today();
+  const gh = S.recFilter.gh;
+  const scope = S.taskScope || (isSup() ? 'all' : 'mine');
+  const allToday = occurrencesOn(tasks(), day).filter(t => ghMatch(t.gh, gh));
+  const myToday = allToday.filter(isMine);
+  const todays = scope === 'mine' ? myToday : allToday;
+  const yday = addDays(day, -1);
+  const missed = occurrencesOn(tasks(), yday).filter(t => ghMatch(t.gh, gh) && !isDone(t.id, yday) && (scope === 'all' || isMine(t)));
+  const doneCount = todays.filter(t => isDone(t.id, day)).length;
+  const phi = activePhi(gh);
+  const openIssues = records().filter(r => r.type === 'issue' && r.data.status !== 'Fixed' && ghMatch(r.gh, gh));
+  const todayRecs = records().filter(r => r.date === day && ghMatch(r.gh, gh));
+  const pending = S.items.filter(i => i.synced === 0).length;
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+
+  let alerts = '';
+  phi.forEach(r => {
+    const until = addDays(r.date, Number(r.data.phi));
+    alerts += `<div class="alert bad">🛡️ <b>Do not harvest ${esc(r.gh)} before ${esc(niceDate(until))}</b> — ${esc(productName(r))} sprayed ${esc(niceDate(r.date))} (PHI ${esc(r.data.phi)} days).</div>`;
+  });
+  if (openIssues.length) alerts += `<a class="alert warn" style="display:block;text-decoration:none;color:inherit" href="#/records?type=issue">🔧 ${openIssues.length} open problem${openIssues.length > 1 ? 's' : ''} to fix — tap to see.</a>`;
+  if (pending && !navigator.onLine) alerts += `<div class="alert info">📶 Offline: ${pending} record(s) are safe on this phone and will sync when internet returns.</div>`;
+  if (S.settings.expires) {
+    const left = daysBetween(day, S.settings.expires);
+    if (left <= 14) alerts += `<div class="alert warn">🔑 Your app access ends ${left <= 0 ? '<b>today</b>' : `in <b>${left} day${left > 1 ? 's' : ''}</b>`} (${esc(niceDate(S.settings.expires))}). ${isMain() ? '' : `Ask the main supervisor to renew it if you still need it: ${esc(HELP_CONTACT.name)}, <a href="https://wa.me/${HELP_CONTACT.phone.replace(/\D/g, '')}" target="_blank" rel="noopener">${esc(phoneNice(HELP_CONTACT.phone))}</a>.`}</div>`;
+  }
+  if (!S.settings.notify && 'Notification' in window && tasks().length) alerts += `<div class="alert info row">🔔 Turn on reminders for your tasks. <span class="spacer"></span><button class="btn small" data-action="enable-notify">Turn on</button></div>`;
+
+  return `
+  <div class="row"><a href="#/settings" title="My profile">${avatarHtml(S.settings.user, S.settings.photo, 'big')}</a><div><h1>${greet}, ${esc((S.settings.user || '').split(' ')[0])}</h1>
+  <small>${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · ${roleLabel()}</small></div>
+  <span class="spacer"></span>${isSup() || isLeader() ? '<a class="btn small" href="#/team">👥 Team</a>' : ''}</div>
+  ${ghFilter(gh, 'today')}
+  ${installBanner('today')}
+  ${alerts}
+  <div id="wxBox"></div>
+  <div id="waterBox"></div>
+  <div class="row"><h2 style="margin-right:auto">Today's farm plan <small>${doneCount}/${todays.length} done</small></h2>
+    ${canPlan() ? '<a class="btn small primary" href="#/task/new">＋ Assign a task</a>' : ''}</div>
+  <div class="filters">
+    <button class="chip ${scope === 'mine' ? 'on' : ''}" data-action="task-scope" data-s="mine">👤 My tasks (${myToday.length})</button>
+    <button class="chip ${scope === 'all' ? 'on' : ''}" data-action="task-scope" data-s="all">👥 Whole team (${allToday.length})</button>
+  </div>
+  ${todays.length ? sessionGroups(todays, day) :
+    (isSup() ? `<div class="card muted">No tasks today. <a href="#/task/new">Plan a task</a> or <a href="#/template">load the season plan</a>.</div>`
+      : `<div class="card muted">No tasks ${scope === 'mine' ? 'for you ' : ''}today. ${canPlan() ? 'Tap ＋ Assign a task to plan the team\'s work.' : 'The supervisor and the intern leader plan the tasks'} — you can still record any work with ＋.</div>`)}
+  ${missed.length ? `<h2>Not done yesterday <small>${missed.length}</small></h2><ul class="list">${missed.map(t => taskRow(t, yday)).join('')}</ul>` : ''}
+  <h2>Quick record</h2>
+  ${tilesHtml()}
+  <h2>Recorded today <small>${todayRecs.length}</small></h2>
+  ${todayRecs.length ? `<ul class="list">${todayRecs.sort((a, b) => b.createdAt - a.createdAt).map(recordRow).join('')}</ul>` : '<p class="muted">Nothing recorded yet today.</p>'}`;
+}
+/* ---------- WEATHER (Open-Meteo, free, no key) ---------- */
+const WMO_TEXT = { 0: ['☀️', 'Clear'], 1: ['🌤️', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Cloudy'], 45: ['🌫️', 'Fog'], 48: ['🌫️', 'Fog'],
+  51: ['🌦️', 'Light drizzle'], 53: ['🌦️', 'Drizzle'], 55: ['🌧️', 'Heavy drizzle'], 61: ['🌦️', 'Light rain'], 63: ['🌧️', 'Rain'], 65: ['🌧️', 'Heavy rain'],
+  80: ['🌦️', 'Rain showers'], 81: ['🌧️', 'Rain showers'], 82: ['⛈️', 'Heavy showers'], 95: ['⛈️', 'Thunderstorm'], 96: ['⛈️', 'Thunderstorm'], 99: ['⛈️', 'Thunderstorm'] };
+async function loadWeather() {
+  const s = S.settings;
+  const cached = await DB.metaGet('wx', null);
+  const sameplace = cached && cached.lat === s.lat && cached.lon === s.lon;
+  if (sameplace && Date.now() - cached.at < 3600000) return cached;   // at most one call per hour per phone
+  if (!navigator.onLine) return sameplace ? cached : null;
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${s.lat}&longitude=${s.lon}&timezone=Africa%2FMogadishu&forecast_days=2&daily=` +
+      'temperature_2m_max,temperature_2m_min,relative_humidity_2m_max,relative_humidity_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,et0_fao_evapotranspiration,uv_index_max,weather_code';
+    const d = (await (await fetch(url)).json()).daily;
+    const wx = { at: Date.now(), lat: s.lat, lon: s.lon, days: d.time.map((day, i) => ({
+      day, tMax: d.temperature_2m_max[i], tMin: d.temperature_2m_min[i], rhMax: d.relative_humidity_2m_max[i], rhMin: d.relative_humidity_2m_min[i],
+      rain: d.precipitation_sum[i], rainProb: d.precipitation_probability_max[i], wind: d.wind_speed_10m_max[i],
+      et0: d.et0_fao_evapotranspiration[i] == null ? null : Math.round(d.et0_fao_evapotranspiration[i] * 10) / 10,
+      uv: d.uv_index_max[i], code: d.weather_code[i] })) };
+    await DB.metaSet('wx', wx);
+    return wx;
+  } catch (e) { return sameplace ? cached : null; }
+}
+/* Simple farm guidance from the day's weather (outside); the greenhouse is usually hotter. */
+function wxAdvice(w) {
+  const a = [];
+  if (w.tMax >= 35) a.push('🔥 <b>Very hot</b>: open side nets and vents early, check plants at noon for wilting, do not skip the noon irrigation.');
+  else if (w.tMax >= 32) a.push('🌡️ Hot day: check for wilting at noon; the greenhouse will be several degrees hotter than outside.');
+  if (w.et0 >= 6) a.push(`💧 High water demand (ET₀ ${w.et0} mm): make sure every irrigation session runs fully and tanks are refilled.`);
+  else if (w.et0 !== null && w.et0 < 3.5) a.push(`💧 Low water demand (ET₀ ${w.et0} mm): feel the soil before the afternoon irrigation — avoid over-watering.`);
+  if (w.rhMax >= 85) a.push('🍄 Humid: higher risk of downy mildew and other leaf diseases — scout under the leaves and keep air moving.');
+  if (w.rainProb >= 60 || w.rain >= 5) a.push('🌧️ Rain likely: spray or fertilize early in the morning, check drainage and the shade net.');
+  if (w.wind >= 30) a.push('💨 Strong wind: check the net, doors and plastic; avoid spraying near open sides.');
+  if (w.uv >= 10) a.push('🧢 Extreme UV: hats, long sleeves and water breaks for the team.');
+  return a;
+}
+function wxCardHtml(wx) {
+  const t = today();
+  const d0 = wx.days.find(d => d.day === t) || wx.days[0];
+  const d1 = wx.days.find(d => d.day > d0.day);
+  const [ico, sky] = WMO_TEXT[d0.code] || ['🌡️', ''];
+  const fmt = n => n == null ? '–' : Math.round(n);
+  const adv = wxAdvice(d0);
+  return `<div class="card wx">
+    <div class="row"><span class="wxico">${ico}</span><div><b>${fmt(d0.tMin)}–${fmt(d0.tMax)} °C</b> · ${esc(sky)}<br>
+      <small>Humidity ${fmt(d0.rhMin)}–${fmt(d0.rhMax)}% · rain ${d0.rain ?? '–'} mm (${fmt(d0.rainProb)}%) · wind ${fmt(d0.wind)} km/h · ET₀ ${d0.et0 ?? '–'} mm</small></div></div>
+    ${adv.length ? `<ul class="wxadv">${adv.map(x => `<li>${x}</li>`).join('')}</ul>` : '<p class="muted" style="margin:.4rem 0 0">Normal day — follow the usual schedule.</p>'}
+    ${d1 ? `<p class="muted" style="margin:.4rem 0 0">Tomorrow: ${(WMO_TEXT[d1.code] || [''])[0]} ${fmt(d1.tMin)}–${fmt(d1.tMax)} °C, rain ${d1.rain ?? '–'} mm (${fmt(d1.rainProb)}%)</p>` : ''}
+    <p class="wxcredit">Outside weather for ${esc(S.settings.place || 'the farm')} · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>${Date.now() - wx.at > 3 * 3600000 ? ' · from ' + new Date(wx.at).toLocaleString() : ''}</p>
+  </div>`;
+}
+async function fillWeather() {
+  const box = $('#wxBox');
+  if (!box) return;
+  let wx = await loadWeather();
+  if (!wx) {
+    // Offline and nothing cached: use the automatic weather record from the Sheet, if any.
+    const r = S.items.find(i => i.id === 'wx_' + today() && !i.deleted);
+    if (r) wx = { at: r.updatedAt, days: [{ day: r.date, tMax: r.data.tMax, tMin: r.data.tMin, rhMax: r.data.rhMax, rhMin: r.data.rhMin, rain: r.data.rain, rainProb: r.data.rainProb, wind: r.data.wind, et0: r.data.et0, uv: r.data.uv,
+      code: Number(Object.keys(WMO_TEXT).find(k => WMO_TEXT[k][1] === r.data.sky)) }] };
+  }
+  if ($('#wxBox')) $('#wxBox').innerHTML = wx ? wxCardHtml(wx) : '';
+  const d0 = wx && (wx.days.find(d => d.day === today()) || null);
+  const et0 = d0 && d0.et0 != null ? d0.et0 : et0For(today());
+  if ($('#waterBox')) $('#waterBox').innerHTML = waterCardHtml(today(), et0);
+}
+
+/* Today's crop water need per greenhouse, against what is planned and what was recorded. */
+function waterCardHtml(day, et0) {
+  const ghs = S.settings.greenhouses.filter(g => ghMatch(g, S.recFilter.gh));
+  const climate = records().filter(r => r.type === 'climate' && r.date === day && ghMatch(r.gh, S.recFilter.gh) && r.data.vpd);
+  const vpdLines = climate.map(r => `<li>🌡️ Inside ${esc(r.gh)}: ${esc(r.data.vpd)}</li>`).join('');
+  if (et0 == null) return vpdLines ? `<div class="card water"><b>Inside the greenhouse today</b><ul class="wxadv">${vpdLines}</ul></div>` : '';
+  const rows = ghs.map(g => {
+    const n = waterNeed(g, day, et0);
+    if (!n.k.kc) return `<li><b>${esc(g)}</b>: no crop (sowing date is later).</li>`;
+    const plan = plannedMinutes(g, day);
+    const done = appliedOn(g, day);
+    const need = Math.round(n.gross / 10) * 10, mins = Math.round(n.minutes);
+    const split = [0.4, 0.2, 0.4].map(x => Math.max(1, Math.round(mins * x)));
+    let verdict = '';
+    if (plan) {
+      const ratio = plan / n.minutes;
+      if (ratio > 1.25) verdict = `<span class="warn-t">The planned ${plan} min gives about ${Math.round((ratio - 1) * 100)}% more water than the crop needs — feel the soil before the afternoon session; avoid run-off.</span>`;
+      else if (ratio < 0.8) verdict = `<span class="bad-t">The planned ${plan} min gives about ${Math.round((1 - ratio) * 100)}% less than the crop needs — check for wilting; the supervisor may add time.</span>`;
+      else verdict = `<span class="ok-t">The planned ${plan} min matches the need. ✔</span>`;
+    }
+    return `<li><b>${esc(g)}</b>${n.k.st ? ` · ${stageHtml(n.k)}<br><small>${esc(n.k.st.tip)}</small><br>` : ': '}needs about <b>${need.toLocaleString()} L</b> today ≈ <b>${mins} min</b> of drip in total (e.g. ${split.join(' + ')} min).
+      Recorded so far: ${Math.round(done.litres).toLocaleString()} L${done.n ? ` (${done.n} session${done.n > 1 ? 's' : ''})` : ''}.<br>${verdict}
+      ${fertNowHtml(g, day) ? `<br><small>${fertNowHtml(g, day)} <a href="#/help?s=fert">Fertilizer guide</a></small>` : ''}
+      <small class="muted">ET₀ ${et0} mm × Kc ${n.k.kc.toFixed(2)} (${esc(n.k.stage)}${n.k.das != null && n.k.das >= 0 ? ', day ' + n.k.das : ''}) × ${S.settings.ghFactor} inside × ${S.settings.area} m² ÷ ${DRIP_EFF} drip efficiency</small></li>`;
+  }).join('');
+  return `<div class="card water"><b>💧 Irrigation advice (from today's ET₀)</b>
+    <ul class="wxadv">${rows}${vpdLines}</ul>
+    <p class="wxcredit">An estimate to guide the team, not a rule — the supervisor decides. <a href="#/help?s=water">How is this worked out?</a></p></div>`;
+}
+
+function ghFilter(current, scope) {
+  const ghs = ['all', ...S.settings.greenhouses];
+  return `<div class="filters noprint">${ghs.map(g => `<button class="chip ${current === g ? 'on' : ''}" data-action="gh-filter" data-scope="${scope}" data-gh="${esc(g)}">${g === 'all' ? 'All greenhouses' : esc(g)}</button>`).join('')}</div>`;
+}
+function tilesHtml() {
+  return `<div class="tiles">${RECORD_TYPES.filter(t => !t.auto).map(t => `<a class="tile" style="--c:${t.color}" href="#/new/${t.key}"><span class="ico">${t.icon}</span>${esc(t.label)}</a>`).join('')}</div>`;
+}
+/* Tasks of one day under Morning / Noon / Afternoon headings; the session going on now is marked. */
+function sessionGroups(list, day) {
+  const now = nowHM();
+  return FARM_SESSIONS.map(s => {
+    const l = list.filter(t => sessionOf(t) === s.key);
+    if (!l.length) return '';
+    const live = day === today() && now >= s.from && now < s.to;
+    return `<h3 class="sess ${live ? 'live' : ''}">${s.icon} ${s.label} <small>${s.hours}${live ? ' · now' : ''}</small></h3>
+      <ul class="list">${l.map(t => taskRow(t, day)).join('')}</ul>`;
+  }).join('');
+}
+// "✓ Done by Amina at 07:42" (with the date if it was done on another day), linked to the record when there is one.
+function doneByHtml(taskId, day) {
+  const d = S.items.find(i => i.id === doneId(taskId, day) && !i.deleted);
+  if (!d) return '';
+  const at = new Date(Number(d.updatedAt || d.createdAt) || Date.now());
+  const dDay = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+  const time = at.toTimeString().slice(0, 5) + (dDay !== day ? ' on ' + niceDate(dDay) : '');
+  const who = d.owner === S.settings.username ? 'you' : (d.by || teamName(d.owner) || 'someone');
+  const rec = d.data && d.data.recordId && S.items.some(i => i.id === d.data.recordId && !i.deleted);
+  const txt = `✓ Done by <b>${esc(who)}</b> at ${esc(time)}`;
+  return `<small class="doneby">${rec ? `<a href="#/view/${encodeURIComponent(d.data.recordId)}">${txt} · see record</a>` : txt}</small>`;
+}
+function taskRow(t, day) {
+  const done = isDone(t.id, day);
+  const cat = TASK_CAT_BY_KEY[t.data.cat] || TASK_CAT_BY_KEY.other;
+  const rt = TYPE_BY_KEY[cat.record];
+  const assignee = ' · 👤 ' + esc(assigneeText(t));
+  return `<li class="item task ${done ? 'done' : ''} ${isMine(t) ? '' : 'notmine'}" style="border-left-color:${rt ? rt.color : '#2e7d32'}">
+    <span class="time">${esc(t.data.time || '')}</span>
+    <div class="main"><b>${esc(t.data.title)}</b>${done ? doneByHtml(t.id, day) : ''}<small>${esc(t.gh || 'All')}${assignee}${t.data.instructions && !done ? ' · ' + esc(t.data.instructions) : ''}</small></div>
+    ${done ? '' : `<a class="btn small" href="#/new/${cat.record}?task=${encodeURIComponent(t.id)}&day=${day}" title="Fill the record for this task">Record</a>`}
+    <button class="check ${done ? 'on' : ''}" data-action="toggle-done" data-task="${esc(t.id)}" data-day="${day}" aria-label="${done ? 'Mark not done' : 'Mark done'}">${done ? '✓' : ''}</button>
+  </li>`;
+}
+function recordRow(r) {
+  const t = TYPE_BY_KEY[r.type] || { icon: '📄', label: r.type, summary: () => '' };
+  let sum = '';
+  try { sum = t.summary(r.data || {}); } catch (e) { sum = ''; }
+  return `<li><a class="item" href="#/view/${encodeURIComponent(r.id)}">
+    <span class="ico">${t.icon}</span>
+    <div class="main"><b>${esc(t.label)}</b><small>${esc(sum)}</small><small>${esc(r.gh || '')} · ${esc(r.by || '')}</small></div>
+    <span class="dot ${r.synced === 0 ? 'pending' : ''}" title="${r.synced === 0 ? 'Waiting to sync' : 'Synced'}"></span></a></li>`;
+}
+function productName(r) { return r.data.product === 'Other' ? (r.data.productOther || 'Other product') : (r.data.product || ''); }
+
+/* ---------- RECORDS LIST ---------- */
+function renderRecords() {
+  const qp = new URLSearchParams((location.hash.split('?')[1]) || '');
+  if (qp.get('type')) S.recFilter.type = qp.get('type');
+  const f = S.recFilter;
+  const q = f.q.toLowerCase();
+  const list = records().filter(r => (f.type === 'all' || r.type === f.type) && ghMatch(r.gh, f.gh) &&
+    (!q || JSON.stringify(r.data).toLowerCase().includes(q) || (r.by || '').toLowerCase().includes(q)))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  const groups = {};
+  list.slice(0, 400).forEach(r => { (groups[r.date] = groups[r.date] || []).push(r); });
+  const typeChips = [{ key: 'all', label: 'All', icon: '' }, ...RECORD_TYPES].map(t =>
+    `<button class="chip ${f.type === t.key ? 'on' : ''}" data-action="type-filter" data-type="${t.key}">${t.icon} ${esc(t.label)}</button>`).join('');
+  return `
+  <h1>Records <small>${list.length}</small></h1>
+  <div class="toolbar"><input type="search" placeholder="Search records…" value="${esc(f.q)}" data-action="search"><a class="btn primary" href="#/new">＋ New</a></div>
+  ${ghFilter(f.gh, 'records')}
+  <div class="filters">${typeChips}</div>
+  ${list.length ? Object.keys(groups).map(d => `<div class="datehead">${esc(niceDate(d))}</div><ul class="list">${groups[d].map(recordRow).join('')}</ul>`).join('') :
+    '<div class="card muted">No records found.</div>'}
+  ${list.length > 400 ? '<p class="muted">Showing the latest 400. Use the filters or Reports → export to see all.</p>' : ''}`;
+}
+
+/* ---------- PICKER ---------- */
+function renderPicker() {
+  return `<h1>What do you want to record?</h1>${tilesHtml()}`;
+}
+
+/* ---------- FORMS ---------- */
+let F = null; // current form context
+function renderForm(typeKey, editId, params) {
+  let rec = editId ? S.items.find(i => i.id === editId) : null;
+  if (editId && !rec) return '<div class="card">Record not found.</div>';
+  if (rec && !canEdit(rec)) return supOnly(`Changing ${rec.by}'s record`);
+  const type = TYPE_BY_KEY[rec ? rec.type : typeKey];
+  if (!type) return '<div class="card">Unknown record type.</div>';
+  if (type.auto) return `<div class="card">${type.icon} <b>${esc(type.label)}</b> is saved automatically every morning — nothing to type. <a href="#/records?type=${type.key}">See the weather records</a></div>`;
+  let data = rec ? JSON.parse(JSON.stringify(rec.data || {})) : {};
+  let task = null;
+  if (!rec) {
+    if (params.task) {
+      task = S.items.find(i => i.id === params.task);
+      const cat = task && TASK_CAT_BY_KEY[task.data.cat];
+      data = Object.assign({}, cat && cat.prefill, task && task.data.prefill);
+    }
+    if (params.copy) {
+      const src = S.items.find(i => i.id === params.copy);
+      if (src) data = JSON.parse(JSON.stringify(src.data));
+      delete data.photo;
+    }
+    type.fields.forEach(f => {
+      if (data[f.k] !== undefined) return;
+      if (f.def === 'user') data[f.k] = S.settings.user;
+      else if (f.def === 'now') data[f.k] = nowHM();
+      else if (f.def !== undefined) data[f.k] = Array.isArray(f.def) ? f.def.slice() : f.def;
+    });
+  }
+  const lastGh = localStorage.getItem('lastGh') || S.settings.greenhouses[0];
+  const gh = rec ? rec.gh : (task && task.gh && task.gh !== 'All' ? task.gh : (S.recFilter.gh !== 'all' ? S.recFilter.gh : lastGh));
+  const date = rec ? rec.date : (params.day || today());
+  // Crop stage fills itself in from the greenhouse's sowing date (until someone picks one by hand).
+  let autoStageOn = false;
+  type.fields.forEach(f => { if (data[f.k] === 'auto') { data[f.k] = autoStage(gh, date); autoStageOn = true; } });
+  F = { type, rec, data, task, day: params.day, autoStage: autoStageOn };
+  return `
+  <form data-form="record" novalidate>
+    <div class="formhead"><span class="ico">${type.icon}</span><div><h1>${rec ? 'Edit: ' : ''}${esc(type.label)}</h1>${task ? `<small>For task: ${esc(task.data.title)}</small>` : ''}</div></div>
+    <p class="formhelp">${esc(type.help || '')}${type.key === 'fertilizer' ? ` <a href="#/help?s=fert">🧪 Fertilizer guide</a>${fertNowHtml(gh, date) ? `<br>${fertNowHtml(gh, date)}` : ''}` : ''}</p>
+    ${task && task.data.instructions ? `<div class="alert info">📋 ${esc(task.data.instructions)}</div>` : ''}
+    <div class="grid2">
+      <div class="field"><label class="req" for="f__gh">Greenhouse</label>
+        <select id="f__gh" name="__gh">${S.settings.greenhouses.map(g => `<option ${g === gh ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+      <div class="field"><label class="req" for="f__date">Date</label><input id="f__date" name="__date" type="date" value="${esc(date)}" max="${addDays(today(), 1)}"></div>
+    </div>
+    ${type.fields.map(f => fieldHtml(f, data)).join('')}
+    <div class="sticky-actions">
+      <button type="button" class="btn" data-action="cancel-form">Cancel</button>
+      <button type="submit" class="btn primary">💾 Save</button>
+    </div>
+  </form>`;
+}
+
+function fieldHtml(f, data) {
+  const v = data[f.k];
+  const id = 'f_' + f.k;
+  const req = f.req ? 'req' : '';
+  const show = f.showIf ? (f.showIf(data) ? '' : 'style="display:none"') : '';
+  const wrap = (inner, labelFor = true) => `<div class="field" data-field="${f.k}" ${show}>${labelFor ? `<label class="${req}" for="${id}">${esc(f.l)}</label>` : `<span class="lbl ${req}">${esc(f.l)}</span>`}${inner}</div>`;
+  switch (f.t) {
+    case 'text': return wrap(`<input id="${id}" name="${f.k}" type="text" value="${esc(v)}" placeholder="${esc(f.ph || '')}">`);
+    case 'number': return wrap(`<input id="${id}" name="${f.k}" type="number" inputmode="decimal" step="any" value="${esc(v)}" placeholder="${esc(f.ph || '')}">${f.hint ? `<div class="hint" data-hint="${f.hint}"></div>` : ''}`);
+    case 'date': return wrap(`<input id="${id}" name="${f.k}" type="date" value="${esc(v)}">`);
+    case 'time': return wrap(`<input id="${id}" name="${f.k}" type="time" value="${esc(v)}">`);
+    case 'textarea': return wrap(`<textarea id="${id}" name="${f.k}" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`);
+    case 'select': return wrap(`<select id="${id}" name="${f.k}"><option value="">— choose —</option>${(v && !f.o.includes(v) ? [v, ...f.o] : f.o).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>${f.hint ? `<div class="hint" data-hint="${f.hint}"></div>` : ''}`);
+    case 'chips': case 'chips1': {
+      const sel = f.t === 'chips' ? (Array.isArray(v) ? v : []) : [v];
+      return wrap(`<div class="chips" data-chips="${f.k}" data-multi="${f.t === 'chips' ? 1 : 0}">${f.o.map(o => `<button type="button" class="chip ${sel.includes(o) ? 'on' : ''}" data-val="${esc(o)}">${esc(o)}</button>`).join('')}</div>`, false);
+    }
+    case 'yesno': return wrap(`<div class="chips" data-chips="${f.k}" data-multi="0">${['Yes', 'No'].map(o => `<button type="button" class="chip ${v === o ? 'on' : ''}" data-val="${o}">${o}</button>`).join('')}</div>`, false);
+    case 'photo': return wrap(`<input id="${id}" type="file" accept="image/*" capture="environment" data-photo="${f.k}">
+      <input type="hidden" name="${f.k}" value="${esc(v || '')}">
+      ${v ? photoTag(v) : '<img class="photo-prev" alt="" hidden>'}`);
+    case 'computed': return wrap(`<div class="computed" data-computed="${f.calc}">–</div>`, false);
+    case 'germgrid': return wrap(germGridHtml(f, v || {}), false);
+    case 'emittergrid': return wrap(emitterGridHtml(f, v || {}), false);
+    default: return '';
+  }
+}
+
+function germGridHtml(f, v) {
+  const cells = v.cells || {};
+  let h = `<div class="scrollx"><table class="gridtable"><tr><th>Row</th>`;
+  for (let l = 1; l <= f.lines; l++) h += `<th>Drip line ${l}<br><small>of ${f.holes}</small></th>`;
+  h += '</tr>';
+  for (let r = 1; r <= f.rows; r++) {
+    h += `<tr><th>${r}</th>`;
+    for (let l = 1; l <= f.lines; l++) h += `<td><input type="number" inputmode="numeric" min="0" max="${f.holes}" data-germ="${r}_${l}" value="${esc(cells[r + '_' + l] ?? '')}"></td>`;
+    h += '</tr>';
+  }
+  return h + `</table></div><div class="computed" data-germtotal>–</div><div class="hint">Leave a cell empty if that line was not counted.</div>`;
+}
+function emitterGridHtml(f, v) {
+  const cells = v.cells || {};
+  let h = `<div class="scrollx"><table class="gridtable"><tr><th>Lateral</th>${f.positions.map(p => `<th>${esc(p)}</th>`).join('')}</tr>`;
+  for (let l = 1; l <= f.laterals; l++) {
+    h += `<tr><th>${l}</th>${f.positions.map((p, i) => `<td><input type="number" inputmode="decimal" min="0" data-emit="${l}_${i}" value="${esc(cells[l + '_' + i] ?? '')}"></td>`).join('')}</tr>`;
+  }
+  return h + `</table></div><div class="computed" data-emitstats>–</div><div class="hint">Enter millilitres collected in the collection time. Discharge (L/h) = ml ÷ 1000 × 3600 ÷ seconds. EU = mean of the lowest quarter ÷ overall mean.</div>`;
+}
+
+function readForm(form) {
+  const data = {};
+  F.type.fields.forEach(f => {
+    if (['text', 'number', 'date', 'time', 'textarea', 'select', 'photo'].includes(f.t)) {
+      const el = form.elements[f.k];
+      if (!el) return;
+      let val = el.value.trim();
+      if (f.t === 'number') val = val === '' ? '' : Number(val);
+      data[f.k] = val;
+    } else if (f.t === 'chips' || f.t === 'chips1' || f.t === 'yesno') {
+      const on = $$(`[data-chips="${f.k}"] .chip.on`, form).map(b => b.dataset.val);
+      data[f.k] = f.t === 'chips' ? on : (on[0] || '');
+    } else if (f.t === 'germgrid') {
+      data[f.k] = calcGerm(form, f);
+    } else if (f.t === 'emittergrid') {
+      data[f.k] = calcEmit(form, f, data);
+    } else if (f.t === 'computed') {
+      data[f.k] = computeValue(f.calc, form, data).text;
+    }
+  });
+  return data;
+}
+
+function calcGerm(form, f) {
+  const cells = {};
+  let germinated = 0, planted = 0;
+  $$('[data-germ]', form).forEach(i => {
+    if (i.value === '') return;
+    const n = Math.min(Number(i.value), f.holes);
+    cells[i.dataset.germ] = n;
+    germinated += n; planted += f.holes;
+  });
+  return { cells, germinated, planted, rate: planted ? Math.round(germinated / planted * 1000) / 10 : null };
+}
+function calcEmit(form, f, data) {
+  const secs = Number((form.elements.seconds || {}).value) || 0;
+  const nominal = Number((form.elements.nominal || {}).value) || 0;
+  const cells = {}; const q = []; const byPos = f.positions.map(() => []);
+  $$('[data-emit]', form).forEach(i => {
+    if (i.value === '') return;
+    cells[i.dataset.emit] = Number(i.value);
+    if (secs > 0) {
+      const lh = Number(i.value) / 1000 * 3600 / secs;
+      q.push(lh);
+      byPos[Number(i.dataset.emit.split('_')[1])].push(lh);
+    }
+  });
+  if (!q.length) return { cells };
+  const mean = q.reduce((a, b) => a + b, 0) / q.length;
+  const sd = Math.sqrt(q.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, q.length - 1));
+  const sorted = q.slice().sort((a, b) => a - b);
+  const lq = sorted.slice(0, Math.max(1, Math.round(q.length / 4)));
+  const lqMean = lq.reduce((a, b) => a + b, 0) / lq.length;
+  const within = nominal ? q.filter(x => Math.abs(x - nominal) / nominal <= 0.1).length : null;
+  const r2 = x => Math.round(x * 100) / 100;
+  return {
+    cells, n: q.length, mean: r2(mean), cv: Math.round(sd / mean * 1000) / 10, eu: Math.round(lqMean / mean * 1000) / 10,
+    posMeans: f.positions.map((p, i) => byPos[i].length ? r2(byPos[i].reduce((a, b) => a + b, 0) / byPos[i].length) : null),
+    withinPct: within == null ? null : Math.round(within / q.length * 100)
+  };
+}
+
+function computeValue(calc, form, partial) {
+  const val = k => form.elements[k] ? form.elements[k].value : '';
+  const date = val('__date');
+  const gh = val('__gh');
+  if (calc === 'safeHarvest') {
+    const phi = num(val('phi'));
+    if (phi == null || !date) return { text: 'Enter the PHI from the product label', cls: 'warn' };
+    return { text: niceDate(addDays(date, phi)) + ' (' + addDays(date, phi) + ')', cls: phi > 0 ? 'warn' : '' };
+  }
+  if (calc === 'saleAmount') {
+    const kg = num(val('kg')), p = num(val('price'));
+    return { text: kg == null || p == null ? '–' : 'US$ ' + (kg * p).toFixed(2), cls: '' };
+  }
+  if (calc === 'vpd') {
+    const parts = []; let worst = null;
+    [['Morning', 'tMorning', 'rhMorning', 'tMin', 'min'], ['Noon', 'tNoon', 'rhNoon', 'tMax', 'max'], ['Afternoon', 'tAfternoon', 'rhAfternoon', null]].forEach(([lab, tk, hk, fb, fbw]) => {
+      const rh = num(val(hk));
+      let T = num(val(tk)), est = false;
+      if (T == null && fb) { T = num(val(fb)); est = T != null; }
+      if (rh == null || T == null || rh < 0 || rh > 100) return;
+      const v = vpdKpa(T, rh), b = vpdBand(v);
+      if (b.cls && (!worst || worst.cls !== 'bad')) worst = b;
+      parts.push(`${lab} ${b.icon} ${v.toFixed(2)} kPa ${b.word}${est ? ` (≈ from ${fbw} temp)` : ''}`);
+    });
+    if (!parts.length) return { text: 'Enter temperature and humidity of a session to see the VPD', cls: '' };
+    const text = parts.join(' · ');
+    return { text, cls: worst ? worst.cls : '', html: esc(text) + (worst ? `<br><small>${esc(worst.tip)}</small>` : '<br><small>Good for the plants (guide: about 0.75–1.35 kPa in the day).</small>') };
+  }
+  if (calc === 'phiCheck') {
+    const blocking = activePhi(gh, date).filter(r => !(F.rec && r.id === F.rec.id));
+    if (!blocking.length) return { text: '✔ No spray waiting period. Safe to harvest.', cls: '' };
+    const r = blocking.sort((a, b) => addDays(b.date, b.data.phi).localeCompare(addDays(a.date, a.data.phi)))[0];
+    return { text: `⚠ NOT SAFE: ${productName(r)} sprayed ${r.date}, PHI ${r.data.phi} days → safe from ${addDays(r.date, Number(r.data.phi))}`, cls: 'bad' };
+  }
+  return { text: '–', cls: '' };
+}
+
+function refreshComputed() {
+  const form = $('form[data-form="record"]');
+  if (!form || !F) return;
+  const partial = {};
+  $$('[data-computed]', form).forEach(el => {
+    const r = computeValue(el.dataset.computed, form, partial);
+    if (r.html) el.innerHTML = r.html; else el.textContent = r.text;
+    el.className = 'computed ' + (r.cls || '');
+  });
+  const germ = F.type.fields.find(f => f.t === 'germgrid');
+  if (germ) {
+    const g = calcGerm(form, germ);
+    $('[data-germtotal]', form).textContent = g.rate == null ? 'Enter counts to see the germination rate' : `Germinated ${g.germinated} of ${g.planted} holes counted → ${g.rate}%`;
+  }
+  const em = F.type.fields.find(f => f.t === 'emittergrid');
+  if (em) {
+    const e = calcEmit(form, em, {});
+    $('[data-emitstats]', form).innerHTML = !e.mean ? 'Enter collection time and volumes to see the results' :
+      `${e.n} emitters · mean <b>${e.mean} L/h</b> · CV ${e.cv}% · EU ${e.eu}%${e.withinPct != null ? ` · ${e.withinPct}% within ±10% of nominal` : ''}<br>` +
+      em.positions.map((p, i) => `${esc(p)}: ${e.posMeans[i] ?? '–'}`).join(' · ') +
+      (e.eu < 80 ? '<br>⚠ EU below 80%: flush the laterals and check the distal emitters.' : '');
+  }
+  $$('[data-hint="estimateLitres"]', form).forEach(el => {
+    const mins = num(form.elements.minutes && form.elements.minutes.value);
+    if (mins == null) { el.textContent = ''; return; }
+    const est = Math.round(S.settings.emitters * S.settings.flow * mins / 60);
+    el.innerHTML = `Estimate: about ${est.toLocaleString()} L (${S.settings.emitters} emitters × ${S.settings.flow} L/h × ${mins} min). Measure if you can. <button type="button" class="btn small" data-action="use-estimate" data-val="${est}">Use</button>`;
+  });
+  $$('[data-hint="stageWater"]', form).forEach(el => {
+    const st = CROP_STAGES.find(s => s.label === (form.elements.stage && form.elements.stage.value));
+    const gh = form.elements.__gh.value, c = cropStage(gh, form.elements.__date.value);
+    const where = c && c.das >= 0 ? `${esc(gh)} is on day ${c.das} after sowing.` : c ? `${esc(gh)} is not sown yet on this date.` : `The sowing date of ${esc(gh)} is not set — the supervisor sets it in ⚙️ Farm settings.`;
+    if (!st) { el.innerHTML = where; return; }
+    const ses = ($('[data-chips="session"] .chip.on', form) || {}).dataset?.val || '';
+    const mins = ['Morning', 'Noon', 'Afternoon'].map(s => stageMinutes(SESSION_PEAK[s], st.key));
+    const mine = ses ? stageMinutes(SESSION_PEAK[ses], st.key) : null;
+    el.innerHTML = `${st.icon} <b>${esc(st.label)}</b> — ${st.water} watering: about <b>${mins.join(' / ')} min</b> (morning / noon / afternoon). ${esc(st.tip)}<br><small>${where}</small>` +
+      (mine ? ` <button type="button" class="btn small" data-action="use-minutes" data-val="${mine}">Use ${mine} min for ${esc(ses.toLowerCase())}</button>` : '');
+  });
+  // conditional fields
+  const data = {};
+  F.type.fields.forEach(f => {
+    if (f.t === 'select' || f.t === 'text') data[f.k] = form.elements[f.k] ? form.elements[f.k].value : '';
+    if (f.t === 'chips1') data[f.k] = ($(`[data-chips="${f.k}"] .chip.on`, form) || {}).dataset?.val || '';
+  });
+  F.type.fields.filter(f => f.showIf).forEach(f => {
+    const el = $(`[data-field="${f.k}"]`, form);
+    if (el) el.style.display = f.showIf(data) ? '' : 'none';
+  });
+}
+function afterFormRender() { refreshComputed(); }
+
+async function submitRecord(form) {
+  const data = readForm(form);
+  const missing = F.type.fields.filter(f => f.req && (data[f.k] === '' || data[f.k] == null || (Array.isArray(data[f.k]) && !data[f.k].length)) && !(f.showIf && !f.showIf(data)));
+  if (missing.length) { toast('Please fill: ' + missing.map(f => f.l).join(', '), 4000); return; }
+  const gh = form.elements.__gh.value;
+  const date = form.elements.__date.value || today();
+  localStorage.setItem('lastGh', gh);
+  if (F.type.key === 'harvest' && activePhi(gh, date).length && !confirm('A spray waiting period (PHI) is still running in ' + gh + '. Harvesting now breaks GAP rules. Save anyway?')) return;
+  const item = F.rec ? Object.assign({}, F.rec) : { id: uid(F.type.key.slice(0, 3)), kind: 'record', type: F.type.key, createdAt: Date.now(), by: S.settings.user };
+  item.gh = gh; item.date = date; item.data = data;
+  if (F.task && !F.rec) item.data.taskId = F.task.id;
+  await saveItem(item);
+  if (F.task && !F.rec) {
+    const day = F.day || date;
+    await saveItem({ id: doneId(F.task.id, day), kind: 'done', type: 'done', gh: F.task.gh, date: day, data: { taskId: F.task.id, recordId: item.id, title: F.task.data.title } });
+  }
+  toast('Saved ✔' + (navigator.onLine && S.settings.syncUrl ? '' : ' (on this phone)'));
+  location.hash = F.task ? '#/today' : '#/view/' + encodeURIComponent(item.id);
+}
+
+/* ---------- VIEW RECORD ---------- */
+function displayValue(f, v) {
+  if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null;
+  if (f.t === 'photo') return photoTag(v);
+  if (Array.isArray(v)) return esc(v.join(', '));
+  if (f.t === 'germgrid') return v.rate == null ? null : `${v.germinated} / ${v.planted} → <b>${v.rate}%</b>`;
+  if (f.t === 'emittergrid') return !v.mean ? null : `${v.n} emitters · mean <b>${v.mean} L/h</b> · CV ${v.cv}% · EU ${v.eu}%<br><small>${(f.positions || []).map((p, i) => esc(p) + ': ' + (v.posMeans[i] ?? '–')).join(' · ')}</small>`;
+  return esc(v);
+}
+function renderView(id) {
+  const r = S.items.find(i => i.id === id);
+  if (!r || r.deleted) return '<div class="card">Record not found (it may have been deleted). <a href="#/records">Back to records</a></div>';
+  const t = TYPE_BY_KEY[r.type];
+  const rows = t.fields.map(f => { const dv = displayValue(f, r.data[f.k]); return dv == null ? '' : `<dt>${esc(f.l)}</dt><dd>${dv}</dd>`; }).join('');
+  return `
+  <div class="formhead"><span class="ico">${t.icon}</span><div><h1>${esc(t.label)}</h1><small>${esc(niceDate(r.date))} · ${esc(r.gh)}</small></div></div>
+  <div class="card"><dl class="kv">${rows}
+    <dt>Recorded by</dt><dd>${esc(r.by)}</dd>
+    ${r.editedBy ? `<dt>Changed by</dt><dd>${esc(r.editedBy)}</dd>` : ''}
+    <dt>Saved</dt><dd>${esc(new Date(r.updatedAt).toLocaleString())}</dd>
+    <dt>Sync</dt><dd>${r.synced === 0 ? '🟠 Waiting to sync' : '🟢 In Google Sheet'}</dd></dl></div>
+  <div class="actions">
+    ${canEdit(r) ? `<a class="btn primary" href="#/edit/${encodeURIComponent(r.id)}">✏️ Edit</a>` : ''}
+    ${isAuto(r) ? '' : `<a class="btn" href="#/new/${r.type}?copy=${encodeURIComponent(r.id)}">⧉ Same again</a>`}
+    ${canEdit(r) ? `<button class="btn danger" data-action="delete-record" data-id="${esc(r.id)}">🗑 Delete</button>` : ''}
+  </div>
+  ${isAuto(r) ? '<p class="muted">Saved automatically. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (model data for the farm area, not measured at the farm).</p>'
+    : canEdit(r) ? '' : `<p class="muted">Only ${esc(r.by)} or the supervisor can change this record.</p>`}`;
+}
+
+/* ---------- SCHEDULE ---------- */
+function renderSchedule() {
+  const day = S.schedDay || today();
+  const start = addDays(today(), -1);
+  const gh = S.recFilter.gh;
+  const all = tasks().filter(t => ghMatch(t.gh, gh));
+  let week = '';
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(start, i);
+    const n = occurrencesOn(all, d).length;
+    const dt = parseYmd(d);
+    week += `<div class="day ${d === day ? 'sel' : ''}" data-action="sched-day" data-day="${d}">${dt.toLocaleDateString(undefined, { weekday: 'short' })}<b>${dt.getDate()}</b><span class="n">${n} task${n === 1 ? '' : 's'}</span></div>`;
+  }
+  const occ = occurrencesOn(all, day);
+  const sorted = all.slice().sort((a, b) => (a.data.time || '').localeCompare(b.data.time || ''));
+  return `
+  <div class="row"><h1>Tasks & schedule</h1><span class="spacer"></span>${canPlan() ? '<a class="btn primary small" href="#/task/new">＋ Task</a>' : ''}</div>
+  ${ghFilter(gh, 'schedule')}
+  <div class="week">${week}</div>
+  <div class="row"><h2 style="margin:0">${esc(niceDate(day))}</h2><span class="spacer"></span>
+    <input type="date" value="${day}" data-action="sched-pick" style="max-width:11rem"></div>
+  <p class="muted" style="margin:.3rem 0">Farm day: 🌅 Morning 7–9 AM · ☀️ Noon 12–1 PM · 🌇 Afternoon 4–6 PM</p>
+  ${occ.length ? sessionGroups(occ, day) : '<p class="muted">No tasks on this day.</p>'}
+  ${canPlan() ? `<a class="btn small" href="#/task/new?day=${day}">＋ Assign a task on ${esc(niceDate(day))}</a>` : ''}
+  <div class="card" style="margin-top:1rem">
+    <h3>Reminders</h3>
+    <p class="muted" style="margin:.2rem 0 .6rem">Best: connect your phone calendar — every morning at 6:30 it shows the day's farm plan, and it rings before each of your tasks, even with no internet.</p>
+    <div class="row wrap">
+      <button class="btn small primary" data-action="calendar">📅 Connect my calendar</button>
+      <button class="btn small" data-action="enable-notify">🔔 ${S.settings.notify ? 'App reminders are on — test' : 'Turn on app reminders'}</button>
+      ${isSup() ? '<a class="btn small" href="#/template">🌱 Load season plan</a>' : ''}
+    </div>
+    <div id="calBox"></div>
+  </div>
+  <h2>All planned tasks <small>${sorted.length}</small></h2>
+  ${isLeader() ? '<p class="muted">🎖️ As intern leader you can assign tasks to the team (and yourself) and change the tasks you made. Tasks from the supervisor are shown without a link.</p>'
+    : !isSup() ? '<p class="muted">The supervisor and the intern leader plan the tasks. Tick a task when you finish it, or tap Record.</p>' : ''}
+  ${sorted.length ? `<ul class="list">${sorted.map(t => {
+    const cat = TASK_CAT_BY_KEY[t.data.cat] || TASK_CAT_BY_KEY.other;
+    const rt = TYPE_BY_KEY[cat.record];
+    const ses = SESSION_BY_KEY[sessionOf(t)];
+    const inner = `<span class="ico">${rt ? rt.icon : '📋'}</span>
+      <div class="main"><b>${esc(t.data.title)}</b><small>${ses.icon} ${ses.label} ${esc(t.data.time || '')} · ${esc(repeatLabel(t))} · from ${esc(t.date)}</small><small>${esc(t.gh || 'All')} · 👤 ${esc(assigneeText(t))}${t.data.paused ? ' · ⏸ paused' : ''}${t.by ? ' · planned by ' + esc(t.by) : ''}</small>${!canEditTask(t) && t.data.instructions ? `<small>${esc(t.data.instructions)}</small>` : ''}</div>
+      <span class="dot ${t.synced === 0 ? 'pending' : ''}"></span>`;
+    return canEditTask(t) ? `<li><a class="item" href="#/task/${encodeURIComponent(t.id)}">${inner}</a></li>` : `<li class="item">${inner}</li>`;
+  }).join('')}</ul>` : `<div class="card muted">${isSup() ? 'No tasks yet. Add one, or load the season plan built from the Spring 2026 activity plans.' : 'No tasks planned yet.'}</div>`}`;
+}
+
+function renderTaskForm(id, params) {
+  const t = id && id !== 'new' ? S.items.find(i => i.id === id) : null;
+  const d = t ? t.data : { repeat: 'none', time: '07:00', session: 'morning', remindMin: S.settings.remindMin, cat: 'other', assignees: [] };
+  const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const ghOpts = ['All', ...S.settings.greenhouses];
+  const ses = t ? sessionOf(t) : (d.session || 'morning');
+  const who = Array.isArray(d.assignees) ? d.assignees : [];
+  const everyone = !who.length || who.includes('*');
+  const team = (S.team || []).filter(u => u.role === 'intern' || u.leader || u.username === S.settings.username)
+    .sort((a, b) => (b.leader - a.leader) || String(a.name).localeCompare(b.name));
+  return `
+  <form data-form="task" data-id="${t ? esc(t.id) : ''}">
+    <h1>${t ? 'Edit task' : 'New task'}</h1>
+    <div class="field"><label class="req" for="t_title">Task</label><input id="t_title" name="title" type="text" value="${esc(d.title || '')}" placeholder="e.g. Fertigation 15-30-15" required></div>
+    <div class="field"><span class="lbl">Who does it?</span>
+      <div class="chips" data-chips="assignees" data-multi="1">
+        <button type="button" class="chip ${everyone ? 'on' : ''}" data-val="*">👥 Everyone</button>
+        ${team.map(u => `<button type="button" class="chip ${!everyone && who.includes(u.username) ? 'on' : ''}" data-val="${esc(u.username)}">${u.leader ? '🎖️ ' : ''}${esc(u.name)}${u.username === S.settings.username ? ' (me)' : ''}</button>`).join('')}
+      </div>
+      <div class="hint">${team.length ? 'Pick one or more people, or Everyone for the whole team\'s daily routine.' : 'The team list appears after the first sync with internet.'}</div></div>
+    <div class="field"><span class="lbl">Session</span>
+      <div class="chips" data-chips="session" data-multi="0">${FARM_SESSIONS.map(s => `<button type="button" class="chip ${s.key === ses ? 'on' : ''}" data-val="${s.key}" data-from="${s.from}">${s.icon} ${s.label} <small>${s.hours}</small></button>`).join('')}</div></div>
+    <div class="grid2">
+      <div class="field"><label for="t_cat">Type of work</label><select id="t_cat" name="cat">${TASK_CATEGORIES.map(c => `<option value="${c.key}" ${c.key === d.cat ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></div>
+      <div class="field"><label for="t_gh">Greenhouse</label><select id="t_gh" name="gh">${ghOpts.map(g => `<option ${g === (t ? t.gh : 'All') ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+      <div class="field"><label class="req" for="t_date">${t ? 'Start date' : 'Date (first day)'}</label><input id="t_date" name="date" type="date" value="${esc(t ? t.date : (params.day || today()))}"></div>
+      <div class="field"><label for="t_time">Time</label><input id="t_time" name="time" type="time" value="${esc(d.time || '')}"></div>
+    </div>
+    <div class="field"><label for="t_repeat">Repeat</label>
+      <select id="t_repeat" name="repeat">
+        <option value="none" ${d.repeat === 'none' || !d.repeat ? 'selected' : ''}>Once</option>
+        <option value="daily" ${d.repeat === 'daily' ? 'selected' : ''}>Every day</option>
+        <option value="everyN" ${d.repeat === 'everyN' ? 'selected' : ''}>Every few days</option>
+        <option value="weekly" ${d.repeat === 'weekly' ? 'selected' : ''}>On chosen weekdays</option>
+      </select></div>
+    <div class="field" data-rep="everyN"><label for="t_n">Every how many days?</label><input id="t_n" name="n" type="number" min="1" value="${esc(d.n || 4)}"></div>
+    <div class="field" data-rep="weekly"><span class="lbl">Weekdays</span><div class="chips" data-chips="weekdays" data-multi="1">${names.map((n, i) => `<button type="button" class="chip ${(d.weekdays || []).includes(i) ? 'on' : ''}" data-val="${i}">${n}</button>`).join('')}</div></div>
+    <div class="field" data-rep="until"><label for="t_until">Repeat until (optional)</label><input id="t_until" name="until" type="date" value="${esc(d.until || '')}"></div>
+    <div class="field"><label for="t_remind">Remind (minutes before)</label><input id="t_remind" name="remindMin" type="number" min="0" value="${esc(d.remindMin ?? S.settings.remindMin)}"></div>
+    <div class="field"><label for="t_instr">Instructions</label><textarea id="t_instr" name="instructions" placeholder="Rates, rows, safety…">${esc(d.instructions || '')}</textarea></div>
+    ${t ? `<div class="field"><label><input type="checkbox" name="paused" ${d.paused ? 'checked' : ''}> Pause this task (keep it but hide it)</label></div>` : ''}
+    <div class="sticky-actions">
+      ${t ? `<button type="button" class="btn danger" data-action="delete-task" data-id="${esc(t.id)}">🗑</button>` : ''}
+      <a class="btn" href="#/schedule">Cancel</a>
+      <button type="submit" class="btn primary">💾 Save task</button>
+    </div>
+  </form>`;
+}
+function syncRepeatFields(form) {
+  const rep = form.elements.repeat.value;
+  $$('[data-rep]', form).forEach(el => {
+    const k = el.dataset.rep;
+    el.style.display = (k === rep || (k === 'until' && rep !== 'none')) ? '' : 'none';
+  });
+}
+async function submitTask(form) {
+  const id = form.dataset.id;
+  const old = id ? S.items.find(i => i.id === id) : null;
+  const title = form.elements.title.value.trim();
+  if (!title) { toast('Write what the task is'); return; }
+  const repeat = form.elements.repeat.value;
+  const weekdays = $$('[data-chips="weekdays"] .chip.on', form).map(b => Number(b.dataset.val));
+  if (repeat === 'weekly' && !weekdays.length) { toast('Choose at least one weekday'); return; }
+  let assignees = $$('[data-chips="assignees"] .chip.on', form).map(b => b.dataset.val);
+  if (!assignees.length || assignees.includes('*')) assignees = ['*'];
+  const session = (($('[data-chips="session"] .chip.on', form) || {}).dataset || {}).val || 'morning';
+  const item = old ? Object.assign({}, old) : { id: uid('task'), kind: 'task', type: 'task' };
+  item.gh = form.elements.gh.value;
+  item.date = form.elements.date.value || today();
+  item.data = Object.assign({}, old ? old.data : {}, {
+    title, cat: form.elements.cat.value, session, time: form.elements.time.value || SESSION_BY_KEY[session].from, repeat,
+    n: Number(form.elements.n.value) || 1, weekdays, until: form.elements.until.value,
+    assignees, assignee: assignees[0] === '*' ? 'Everyone' : assignees.map(teamName).join(', '),
+    remindMin: Number(form.elements.remindMin.value) || 0,
+    instructions: form.elements.instructions.value.trim(), paused: form.elements.paused ? form.elements.paused.checked : false
+  });
+  await saveItem(item);
+  toast('Task saved ✔');
+  location.hash = '#/schedule';
+}
+
+function renderTemplate() {
+  return `
+  <h1>Load season plan</h1>
+  <p class="muted">Creates the routine tasks from the Greenhouse A Spring 2026 plans: irrigation 3× a day that <b>follows the crop stage</b> — ${CROP_STAGES.map(st => `${st.icon} ${esc(st.label.toLowerCase())} ${['morning', 'noon', 'afternoon'].map((s, i) => stageMinutes([30, 15, 30][i], st.key)).join('/')} min`).join(', ')} — daily climate reading and GAP hygiene check, germination counts, scouting twice a week, pruning & weeding every Saturday, fertigation (3 kg 15-30-15 in 200 L) and foliar feeding every 4 days, pesticide only when scouting shows need, harvest every 4 days, and emitter checks at installation, mid-season and end. You can edit or pause any task afterwards.</p>
+  <form class="card" data-form="template">
+    <div class="field"><label for="tp_gh">Greenhouse</label><select id="tp_gh" name="gh">${S.settings.greenhouses.map(g => `<option>${esc(g)}</option>`).join('')}</select></div>
+    <div class="field"><label for="tp_date">Sowing / transplanting date (day 0)</label><input id="tp_date" name="date" type="date" value="${today()}"></div>
+    <div class="field"><span class="lbl">Who does these tasks?</span>
+      <div class="chips" data-chips="assignees" data-multi="1"><button type="button" class="chip on" data-val="*">👥 Everyone</button>
+      ${(S.team || []).filter(u => u.role === 'intern').map(u => `<button type="button" class="chip" data-val="${esc(u.username)}">${u.leader ? '🎖️ ' : ''}${esc(u.name)}</button>`).join('')}</div>
+      <div class="hint">You or the intern leader can change who does each task later.</div></div>
+    <ul class="list">${SEASON_TEMPLATE.map((t, i) => `<li class="item"><input type="checkbox" name="tpl" value="${i}" checked aria-label="Include ${esc(t.title)}">
+      <div class="main"><b>${esc(t.title)}</b><small>${SESSION_BY_KEY[t.session || 'morning'].icon} ${esc(t.time)} · day ${t.start}${t.days ? '–' + (t.start + t.days) : ''} · ${esc(repeatLabel({ data: t }))}</small>
+      ${t.stages ? `<small>Minutes by crop stage: ${CROP_STAGES.map(st => `${st.icon} ${stageMinutes(t.prefill.minutes, st.key)}`).join(' → ')}</small>` : ''}</div></li>`).join('')}</ul>
+    <div class="actions"><a class="btn" href="#/schedule">Cancel</a><button class="btn primary" type="submit">Create tasks</button></div>
+  </form>`;
+}
+// Crop stage name for a greenhouse on a date ('' when the sowing date is not set or the crop is not sown yet).
+function autoStage(gh, day) { const c = cropStage(gh, day || today()); return c && c.stage ? c.stage.label : ''; }
+// Peak minutes per session (flowering & fruiting), from the season plan: 30 / 15 / 30.
+const SESSION_PEAK = Object.fromEntries(SEASON_TEMPLATE.filter(t => t.stages).map(t => [t.prefill.session, t.prefill.minutes]));
+// Minutes of one irrigation session for a crop stage: peak minutes (fruiting) × Kc(stage) ÷ Kc(fruiting).
+const stageMinutes = (peak, key) => Math.max(1, Math.round(peak * stageKc(key) / stageKc('fruit')));
+function stageIrrigation(t) {
+  const peak = Number((t.prefill || {}).minutes) || 0, end = t.start + (t.days || 120);
+  return CROP_STAGES.filter(st => st.from <= end).map(st => {
+    const min = stageMinutes(peak, st.key);
+    return {
+      title: `${t.title} · ${st.icon} ${st.label}`, stage: st.key,
+      startDay: Math.max(t.start, st.from), until: Math.min(end, st.to),
+      instructions: `${st.icon} ${st.label} (days ${st.from}${st.to === Infinity ? '+' : '–' + st.to}): ${st.water} watering — irrigate ${min} minutes. ${st.tip} ${t.instructions}`,
+      prefill: Object.assign({}, t.prefill, { minutes: min })
+    };
+  });
+}
+async function submitTemplate(form) {
+  const gh = form.elements.gh.value;
+  const day0 = form.elements.date.value || today();
+  let assignees = $$('[data-chips="assignees"] .chip.on', form).map(b => b.dataset.val);
+  if (!assignees.length || assignees.includes('*')) assignees = ['*'];
+  const who = assignees[0] === '*' ? 'Everyone' : assignees.map(teamName).join(', ');
+  const picks = $$('input[name="tpl"]:checked', form).map(i => SEASON_TEMPLATE[Number(i.value)]);
+  // Loading the plan again for the same greenhouse would double the tasks: offer to replace the old plan's tasks.
+  const old = tasks().filter(t => t.gh === gh && picks.some(p => t.data.title === p.title || t.data.title.startsWith(p.title + ' · ')));
+  if (old.length && confirm(`${gh} already has ${old.length} task${old.length === 1 ? '' : 's'} from an earlier season plan. Replace them with the new plan? (Recommended — otherwise the tasks appear twice. Records already saved are kept.)`)) {
+    for (const t of old) await saveItem(Object.assign({}, t, { deleted: true }));
+  }
+  let made = 0;
+  for (const t of picks) {
+    // Irrigation follows the crop stage: one task per stage with its own minutes.
+    const parts = t.stages ? stageIrrigation(t) : [{ title: t.title, startDay: t.start, until: t.days ? t.start + t.days : null, instructions: t.instructions, prefill: t.prefill }];
+    for (const p of parts) {
+      const start = addDays(day0, p.startDay);
+      await saveItem({
+        id: uid('task'), kind: 'task', type: 'task', gh, date: start,
+        data: { title: p.title, cat: t.cat, session: t.session || '', time: t.time, repeat: t.repeat, n: t.n || 1, weekdays: t.weekdays || [], until: p.until != null ? addDays(day0, p.until) : '', assignees, assignee: who, remindMin: S.settings.remindMin, instructions: p.instructions, prefill: p.prefill || null, stage: p.stage || '' }
+      });
+      made++;
+    }
+  }
+  // The crop stage (for the water advice) counts from this date.
+  if (!(S.settings.sowing || {})[gh] || confirm(`Use ${day0} as the sowing / transplanting date of ${gh} for the irrigation advice?`)) {
+    const sowing = Object.assign({}, S.settings.sowing || {}, { [gh]: day0 });
+    try { const r = await Sync.api('saveConfig', { config: { sowing } }); applyConfig(S.settings, r.config); await saveSettings(S.settings); }
+    catch (e) { /* offline: set it later in Farm settings */ }
+  }
+  toast(`${made} tasks created for ${gh} ✔`);
+  location.hash = '#/schedule';
+}
+
+/* ---------- Reminders ---------- */
+async function enableNotify() {
+  if (!('Notification' in window)) { toast('This browser cannot show notifications. Use the calendar export instead.', 4000); return; }
+  let p = Notification.permission;
+  if (p !== 'granted') p = await Notification.requestPermission();
+  if (p !== 'granted') { toast('Reminders blocked. Allow notifications for this site in the browser settings.', 4500); return; }
+  S.settings.notify = true;
+  await saveSettings(S.settings);
+  await notify('Reminders are on 🔔', 'You will be reminded ' + S.settings.remindMin + ' minutes before each task.', 'test');
+  if (S.reg && 'periodicSync' in S.reg) { try { await S.reg.periodicSync.register('daily-tasks', { minInterval: 6 * 3600 * 1000 }); } catch (_) {} }
+  route();
+}
+async function notify(title, body, tag) {
+  try {
+    if (S.reg && S.reg.showNotification) await S.reg.showNotification(title, { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: './#/today' } });
+    else new Notification(title, { body, tag, icon: 'icons/icon-192.png' });
+  } catch (e) { console.warn(e); }
+}
+function checkReminders() {
+  if (!S.settings || !S.settings.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const day = today();
+  const now = new Date();
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const mine = occurrencesOn(tasks().filter(isMine), day);
+  // Once a day from 6:30: the day's plan for this person, by session.
+  if (mins >= 390 && mine.length) {
+    DB.metaGet('summary_' + day, false).then(sent => {
+      if (sent) return;
+      DB.metaSet('summary_' + day, true);
+      const body = FARM_SESSIONS.map(s => { const l = mine.filter(t => sessionOf(t) === s.key); return l.length ? `${s.icon} ${s.label} (${s.hours}): ${l.map(t => t.data.title).join(', ')}` : ''; }).filter(Boolean).join('\n');
+      notify(`📋 Today's farm plan — ${mine.length} task${mine.length > 1 ? 's' : ''} for you`, body, 'plan-' + day);
+    });
+  }
+  mine.forEach(t => {
+    if (!t.data.time || isDone(t.id, day)) return;
+    const [h, m] = t.data.time.split(':').map(Number);
+    const at = h * 60 + m;
+    const before = Number(t.data.remindMin ?? S.settings.remindMin) || 0;
+    const key = 'notif_' + t.id + '_' + day;
+    if (mins >= at - before && mins <= at + 30 && !localStorage.getItem(key)) {
+      localStorage.setItem(key, '1');
+      notify(`⏰ ${t.data.time} ${t.data.title}`, `${t.gh || ''}${t.data.instructions ? ' — ' + t.data.instructions : ''}`, key);
+    }
+  });
+}
+function exportIcs() {
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SNU Greenhouse//Farm Records//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:SNU Greenhouse tasks'];
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  const icsEsc = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  const BYDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  let count = 0;
+  // One repeating calendar event per task (RRULE), so the whole season fits in a few events.
+  tasks().filter(t => ghMatch(t.gh, S.recFilter.gh) && !t.data.paused && (isSup() || isMine(t))).forEach(t => {
+    const d = t.data;
+    const lastDay = d.repeat && d.repeat !== 'none' ? (d.until || '9999-12-31') : t.date;
+    if (lastDay < today()) return; // finished tasks
+    let first = t.date;
+    if (d.repeat === 'weekly') { // DTSTART must be one of the chosen weekdays
+      for (let i = 0; i < 7 && !taskOccursOn(t, first); i++) first = addDays(first, 1);
+    }
+    const time = (d.time || '07:00').replace(':', '') + '00';
+    const until = d.until ? `;UNTIL=${d.until.replace(/-/g, '')}T235959` : '';
+    let rrule = '';
+    if (d.repeat === 'daily') rrule = 'RRULE:FREQ=DAILY' + until;
+    else if (d.repeat === 'everyN') rrule = `RRULE:FREQ=DAILY;INTERVAL=${Math.max(1, Number(d.n) || 1)}` + until;
+    else if (d.repeat === 'weekly') rrule = `RRULE:FREQ=WEEKLY;BYDAY=${(d.weekdays || []).map(i => BYDAY[i]).join(',')}` + until;
+    lines.push('BEGIN:VEVENT', `UID:${t.id}@snu-greenhouse`, `DTSTAMP:${stamp}`, `DTSTART:${first.replace(/-/g, '')}T${time}`, 'DURATION:PT30M');
+    if (rrule) lines.push(rrule);
+    lines.push(`SUMMARY:${icsEsc(d.title + ' (' + (t.gh || 'All') + ')')}`, `DESCRIPTION:${icsEsc(d.instructions)}`,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(d.title)}`, `TRIGGER:-PT${Number(d.remindMin ?? S.settings.remindMin) || 0}M`, 'END:VALARM', 'END:VEVENT');
+    count++;
+  });
+  lines.push('END:VCALENDAR');
+  if (!count) { toast('No upcoming tasks to export'); return; }
+  download('snu-greenhouse-tasks.ics', lines.join('\r\n'), 'text/calendar');
+  toast(`${count} repeating tasks exported with alarms. Open the file to add them to your phone calendar.`, 5000);
+}
+
+/* ---------- REPORTS ---------- */
+function periodRange(p) {
+  const t = today();
+  if (p === 'week') return [addDays(t, -6), t];
+  if (p === 'month') return [addDays(t, -29), t];
+  if (p === 'season') return [addDays(t, -119), t];
+  return ['0000-01-01', '9999-12-31'];
+}
+function renderReports() {
+  const [from, to] = periodRange(S.repPeriod);
+  const gh = S.repGh;
+  const recs = records().filter(r => r.date >= from && r.date <= to && ghMatch(r.gh, gh));
+  const by = k => recs.filter(r => r.type === k);
+  const sum = (arr, f) => arr.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+  const irr = by('irrigation');
+  const litres = sum(irr, r => num(r.data.litres) ?? (num(r.data.minutes) != null ? S.settings.emitters * S.settings.flow * r.data.minutes / 60 : 0));
+  const estimated = irr.some(r => num(r.data.litres) == null);
+  const harv = by('harvest');
+  const sales = by('sale');
+  const salesKg = sum(sales, r => r.data.kg);
+  const revenue = sum(sales, r => (Number(r.data.kg) || 0) * (Number(r.data.price) || 0));
+  const sprays = by('spray');
+  const costs = sum(by('input'), r => r.data.movement === 'Bought / received' ? r.data.cost : 0);
+  const germ = by('germination').filter(r => r.data.grid && r.data.grid.rate != null).sort((a, b) => b.date.localeCompare(a.date))[0];
+  const emit = by('emitter').filter(r => r.data.grid && r.data.grid.mean).sort((a, b) => b.date.localeCompare(a.date))[0];
+  // task completion up to today
+  let expected = 0, done = 0;
+  const firstDay = from < '2000' ? (tasks().map(t => t.date).sort()[0] || today()) : from;
+  for (let d = firstDay; d <= to && d <= today(); d = addDays(d, 1)) {
+    occurrencesOn(tasks().filter(t => ghMatch(t.gh, gh)), d).forEach(t => { expected++; if (isDone(t.id, d)) done++; });
+    if (expected > 50000) break;
+  }
+  const days = [];
+  const chartFrom = from < '2000' ? addDays(to > today() ? today() : to, -29) : from;
+  for (let d = chartFrom; d <= (to > today() ? today() : to); d = addDays(d, 1)) days.push(d);
+  const harvDaily = days.map(d => sum(harv.filter(r => r.date === d), r => r.data.kg));
+  const waterDaily = days.map(d => sum(irr.filter(r => r.date === d), r => num(r.data.litres) ?? (num(r.data.minutes) != null ? S.settings.emitters * S.settings.flow * r.data.minutes / 60 : 0)));
+  const periods = [['week', 'Last 7 days'], ['month', 'Last 30 days'], ['season', 'Last 120 days'], ['all', 'All time']];
+  const sprayRows = sprays.sort((a, b) => b.date.localeCompare(a.date)).map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.gh)}</td><td>${esc(productName(r))}<br><small>${esc(r.data.activeIngredient || '')}</small></td><td>${esc(r.data.target || '')}</td><td>${esc(r.data.rate || '')} /16 L × ${esc(r.data.tanks || '')}</td><td>${esc(r.data.phi ?? '')} d → ${r.data.phi !== '' && r.data.phi != null ? esc(addDays(r.date, Number(r.data.phi))) : ''}</td><td>${esc(r.data.operator || r.by)}</td><td>${esc(r.data.ppe || '')}</td></tr>`).join('');
+  return `
+  <h1>Reports</h1>
+  <div class="filters noprint">${periods.map(([k, l]) => `<button class="chip ${S.repPeriod === k ? 'on' : ''}" data-action="rep-period" data-p="${k}">${l}</button>`).join('')}</div>
+  <div class="filters noprint">${['all', ...S.settings.greenhouses].map(g => `<button class="chip ${gh === g ? 'on' : ''}" data-action="rep-gh" data-gh="${esc(g)}">${g === 'all' ? 'All greenhouses' : esc(g)}</button>`).join('')}</div>
+  <p class="printonly"><b>SNU Greenhouse — farm record report</b><br>${esc(gh === 'all' ? 'All greenhouses' : gh)} · ${esc(from < '2000' ? 'All time' : from + ' to ' + to)} · printed ${esc(new Date().toLocaleString())}</p>
+  ${ghLocHtml(gh) ? `<p class="muted">📍 ${ghLocHtml(gh)}</p>` : ''}
+  <div class="stats">
+    <div class="stat"><small>💧 Water applied</small><b>${fmt(litres / 1000, 2)} m³</b><small>${irr.length} irrigation sessions${estimated ? ' (some estimated)' : ''}</small></div>
+    <div class="stat"><small>🥒 Harvested</small><b>${fmt(sum(harv, r => r.data.kg))} kg</b><small>${harv.length} harvests · reject ${fmt(sum(harv, r => r.data.rejected))} kg</small></div>
+    <div class="stat"><small>💰 Sales</small><b>$${fmt(revenue, 2)}</b><small>${fmt(salesKg)} kg · avg $${salesKg ? fmt(revenue / salesKg, 2) : '–'}/kg</small></div>
+    <div class="stat"><small>📦 Inputs bought</small><b>$${fmt(costs, 2)}</b><small>${by('input').length} input records</small></div>
+    <div class="stat"><small>🛡️ Sprays</small><b>${sprays.length}</b><small>${activePhi(gh).length} PHI running now</small></div>
+    <div class="stat"><small>✅ Tasks done</small><b>${expected ? Math.round(done / expected * 100) + '%' : '–'}</b><small>${done} of ${expected} planned</small></div>
+    <div class="stat"><small>🌿 Germination (latest)</small><b>${germ ? germ.data.grid.rate + '%' : '–'}</b><small>${germ ? esc(germ.date + ' · ' + germ.gh) : 'no count yet'}</small></div>
+    <div class="stat"><small>🚿 Emitter uniformity</small><b>${emit ? emit.data.grid.eu + '%' : '–'}</b><small>${emit ? 'mean ' + emit.data.grid.mean + ' L/h · ' + esc(emit.date) : 'no check yet'}</small></div>
+  </div>
+  <h2>Harvest per day (kg)</h2><div class="card chart">${barChart(days, harvDaily, '')}</div>
+  <h2>Water per day (litres)</h2><div class="card chart">${barChart(days, waterDaily, 'water')}</div>
+  <h2>Water applied vs crop need</h2>
+  <div class="card scrollx">${(() => {
+    const ghs = S.settings.greenhouses.filter(g => ghMatch(g, gh));
+    const rows = days.slice().reverse().map(d => {
+      const et0 = et0For(d);
+      if (et0 == null) return '';
+      const need = ghs.reduce((a, g) => a + waterNeed(g, d, et0).gross, 0);
+      const applied = ghs.reduce((a, g) => a + appliedOn(g, d).litres, 0);
+      const pct = need ? Math.round(applied / need * 100) : null;
+      return `<tr><td>${esc(d)}</td><td>${et0}</td><td>${fmt(need, 0)}</td><td>${fmt(applied, 0)}</td><td style="${pct == null ? '' : pct > 125 ? 'color:#e65100' : pct < 80 ? 'color:var(--bad)' : 'color:var(--green2)'}">${pct == null ? '–' : pct + '%'}</td></tr>`;
+    }).join('');
+    return rows ? `<table class="data"><tr><th>Date</th><th>ET₀ mm</th><th>Need L</th><th>Applied L</th><th>Applied ÷ need</th></tr>${rows}</table>
+      <p class="hint">Need = ET₀ × Kc (cucumber, by crop stage) × ${S.settings.ghFactor} inside factor × ${S.settings.area} m² ÷ 0.9, per greenhouse. Days without automatic weather are left out. 80–125% = 🟢.</p>`
+      : '<p class="muted">No automatic weather records in this period yet (they start once the Google script runs).</p>';
+  })()}</div>
+  <h2>GAP spray register</h2>
+  <div class="card scrollx">${sprays.length ? `<table class="data"><tr><th>Date</th><th>GH</th><th>Product</th><th>Target</th><th>Rate</th><th>PHI → safe</th><th>By</th><th>PPE</th></tr>${sprayRows}</table>` : '<p class="muted">No sprays recorded in this period.</p>'}</div>
+  <h2>Records in this period</h2>
+  <div class="card"><table class="data">${RECORD_TYPES.map(t => { const n = by(t.key).length; return n ? `<tr><td>${t.icon} ${esc(t.label)}</td><td>${n}</td></tr>` : ''; }).join('') || '<tr><td class="muted">No records.</td></tr>'}</table></div>
+  <div class="actions noprint">
+    <button class="btn primary" data-action="print">🖨 Print / save as PDF</button>
+    <button class="btn" data-action="export-csv">⬇ Export records (CSV, opens in Excel)</button>
+  </div>`;
+}
+function barChart(labels, values, cls) {
+  const W = 600, H = 170, pad = 24;
+  const max = Math.max(1, ...values);
+  const bw = (W - pad) / Math.max(1, labels.length);
+  let bars = '';
+  values.forEach((v, i) => {
+    const h = (H - 34) * v / max;
+    const x = pad + i * bw;
+    bars += `<rect class="bar ${cls}" x="${x + 1}" y="${H - 18 - h}" width="${Math.max(1, bw - 2)}" height="${h}"><title>${labels[i]}: ${fmt(v)}</title></rect>`;
+    if (labels.length <= 10 || i % Math.ceil(labels.length / 8) === 0) bars += `<text x="${x + bw / 2}" y="${H - 5}" text-anchor="middle">${parseYmd(labels[i]).getDate()}/${parseYmd(labels[i]).getMonth() + 1}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Bar chart"><text x="0" y="12">${fmt(max)}</text><line x1="${pad}" y1="${H - 18}" x2="${W}" y2="${H - 18}" stroke="#ccc"/>${bars}</svg>`;
+}
+function exportCsv() {
+  const recs = records().sort((a, b) => a.date.localeCompare(b.date));
+  if (!recs.length) { toast('No records to export'); return; }
+  const cols = ['Date', 'Greenhouse', 'Record type', 'Recorded by'];
+  const fieldCols = [];
+  const fieldLabels = {};
+  const SHARED = { kg: 'Quantity (kg)', grid: 'Grid result', tanks: 'Tanks (16 L)', rows: 'Rows / area' };
+  RECORD_TYPES.forEach(t => t.fields.forEach(f => {
+    if (f.t === 'photo') return;
+    if (!fieldCols.includes(f.k)) { fieldCols.push(f.k); fieldLabels[f.k] = f.l; }
+    else if (fieldLabels[f.k] !== f.l) fieldLabels[f.k] = SHARED[f.k] || fieldLabels[f.k].replace(/ \(.*\)$/, ''); // same key, different labels: keep the first
+  }));
+  const flat = v => v == null ? '' : Array.isArray(v) ? v.join('; ') : typeof v === 'object' ? (v.rate != null ? v.rate + '%' : v.mean != null ? `mean ${v.mean} L/h; EU ${v.eu}%; CV ${v.cv}%` : '') : v;
+  const q = v => { const s = String(v ?? ''); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const lines = [cols.concat(fieldCols.map(k => fieldLabels[k]), ['Record id']).map(q).join(',')];
+  recs.forEach(r => lines.push([r.date, r.gh, (TYPE_BY_KEY[r.type] || {}).label || r.type, r.by].concat(fieldCols.map(k => flat(r.data[k])), [r.id]).map(q).join(',')));
+  download(`snu-greenhouse-records-${today()}.csv`, '\ufeff' + lines.join('\r\n'), 'text/csv');
+}
+function download(name, text, mime) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ---------- ACCOUNT (everyone) ---------- */
+function accountCard() {
+  const s = S.settings;
+  return `
+  <div class="card">
+    <div class="row">${avatarHtml(s.user, s.photo, 'big')}<div><b>${esc(s.user)}</b><br><small>Username: ${esc(s.username)} · ${roleLabel()}</small>
+      <br><small>${s.expires ? 'Access until ' + esc(niceDate(s.expires)) : 'No end date'}</small></div>
+    <span class="spacer"></span><button class="btn small danger" data-action="logout">Log out</button></div>
+    <details style="margin-top:.8rem"><summary>✏️ Edit my profile (name and photo)</summary>
+      <form data-form="profile" style="margin-top:.6rem">
+        <div class="row">${avatarHtml(s.user, s.photo, 'big" data-avatar-prev="1')}
+          <div><label class="btn small">📷 Choose photo<input type="file" accept="image/*" data-avatar hidden></label>
+          ${s.photo ? '<button type="button" class="btn small" data-action="photo-remove">Remove photo</button>' : ''}</div></div>
+        <input type="hidden" name="photo" value="__keep__">
+        <div class="field"><label for="pf_name">Name shown to the team</label><input id="pf_name" name="name" type="text" value="${esc(s.user)}" maxlength="60" required></div>
+        <p class="hint">Your username (${esc(s.username)}) does not change. Records you already saved keep the name they were saved with.</p>
+        <button class="btn primary" type="submit">💾 Save profile</button>
+      </form></details>
+    <details style="margin-top:.8rem"><summary>Change my password</summary>
+      <form data-form="password" style="margin-top:.6rem">
+        <div class="field"><label for="p_old">Current password</label><input id="p_old" name="oldPassword" type="password" autocomplete="current-password"></div>
+        <div class="field"><label for="p_new">New password (at least 6 characters)</label><input id="p_new" name="newPassword" type="password" autocomplete="new-password"></div>
+        <div class="field"><label for="p_new2">New password again</label><input id="p_new2" name="newPassword2" type="password" autocomplete="new-password"></div>
+        <button class="btn primary" type="submit">Change password</button>
+      </form></details>
+  </div>`;
+}
+function remindersCard() {
+  return `<div class="card"><h3>App, calendar & reminders</h3>
+    <div class="actions">${Install.installed ? '<span class="muted">✔ Installed app</span>' : '<button class="btn primary" data-action="install">📲 Install the app</button>'}
+    <button class="btn primary" data-action="calendar">📅 Connect my calendar</button>
+    <button class="btn" data-action="enable-notify">🔔 ${S.settings.notify ? 'Test reminder' : 'Turn on app reminders'}</button>
+    <button class="btn" data-action="export-ics">📆 Calendar file (one-time)</button></div>
+    <div id="calBox"></div></div>`;
+}
+function teamCard() {
+  return `<div class="card"><h3>👥 Team</h3><p class="muted">${isSup() ? 'See who is on the team, who is active now and when each person last used the app.' : 'Who is on the team.'}</p>
+    <a class="btn" href="#/team">👥 Open the team list</a></div>`;
+}
+function renderAccount() {
+  return `<h1>My account</h1>${accountCard()}${remindersCard()}${teamCard()}
+  <div class="card"><h3>Help</h3><div class="actions"><a class="btn" href="#/help">❓ How to use the app</a><a class="btn" href="#/help?s=data">🔐 Where is my data?</a></div></div>
+  ${contactHtml()}
+  <div class="card"><h3>This phone</h3><p class="muted">Records waiting to be sent: <b>${S.items.filter(i => i.synced === 0).length}</b>. Keep the app installed until they are sent.</p>
+    <div class="actions"><button class="btn" data-action="sync-now">⟳ Sync now</button></div></div>
+  <p class="muted" style="text-align:center">SNU Greenhouse Farm Records v${APP_VERSION}</p>`;
+}
+
+/* ---------- SUPERVISOR SETTINGS ---------- */
+function renderAdmin() {
+  const s = S.settings;
+  return `
+  <h1>Supervisor settings</h1>
+  ${accountCard()}
+  ${teamCard()}
+  <div class="card">
+    <h3>🔑 Team logins</h3>
+    ${isMain() ? `
+    <p class="muted">You are the <b>main supervisor</b>: only you create, renew, reset and block logins. Each login works for up to ${MAX_MONTHS} months, then you renew it.</p>
+    <div id="usersBox"><p class="muted">Loading logins…</p></div>
+    <div id="credBox"></div>
+    <details id="userFormBox" style="margin-top:.6rem"><summary><b>＋ Add a student / login</b></summary>
+      ${userFormHtml()}</details>` : `
+    <p class="muted">Logins are managed by the <b>main supervisor</b>. Ask them to add a student, renew access or reset a password.</p>`}
+  </div>
+  <form class="card" data-form="config">
+    <h3>🌱 Farm settings <small>(sent to every phone)</small></h3>
+    <div class="field"><label for="c_gh">Greenhouses (comma separated)</label><input id="c_gh" name="gh" type="text" value="${esc(s.greenhouses.join(', '))}"></div>
+    <div class="grid2">
+      <div class="field"><label for="c_em">Emitters per greenhouse</label><input id="c_em" name="emitters" type="number" value="${esc(s.emitters)}"></div>
+      <div class="field"><label for="c_fl">Emitter flow (L/h)</label><input id="c_fl" name="flow" type="number" step="any" value="${esc(s.flow)}"></div>
+    </div>
+    <p class="hint">1.56 L/h is the mean discharge measured in the SNU greenhouses (drip paper, 2026). Used to estimate litres when they are not measured.</p>
+    <div class="field"><label for="c_rm">Default reminder (minutes before a task)</label><input id="c_rm" name="remindMin" type="number" min="0" value="${esc(s.remindMin)}"></div>
+    <h3>💧 Irrigation advice</h3>
+    <div class="grid2">
+      <div class="field"><label for="c_area">Planted area per greenhouse (m²)</label><input id="c_area" name="area" type="number" step="any" min="1" value="${esc(s.area)}"></div>
+      <div class="field"><label for="c_ghf">Inside ÷ outside water demand</label><input id="c_ghf" name="ghFactor" type="number" step="0.05" min="0.3" max="1.2" value="${esc(s.ghFactor)}"></div>
+      ${s.greenhouses.map((g, i) => `<div class="field"><label for="c_sow${i}">Sowing / transplanting date — ${esc(g)}</label><input id="c_sow${i}" name="sow_${i}" type="date" value="${esc((s.sowing || {})[g] || '')}"></div>`).join('')}
+    </div>
+    <p><b>Crop stages and their Kc</b> (water share of the crop; higher = more water)</p>
+    <div class="grid2">
+      ${CROP_STAGES.map(st => `<div class="field"><label for="c_kc_${st.key}">${st.icon} ${esc(st.label)} — days ${st.from}${st.to === Infinity ? '+' : '–' + st.to} (${st.water})</label><input id="c_kc_${st.key}" name="kc_${st.key}" type="number" step="0.05" min="0.1" max="1.3" value="${esc(stageKc(st.key))}"></div>`).join('')}
+    </div>
+    <p class="hint">Need (L) = ET₀ (outside, from the weather) × Kc of the crop stage × inside factor × area ÷ 0.9 drip efficiency. Starting Kc: 0.4 / 0.6 / 0.85 / 1.0 (FAO-56 cucumber: 0.6 early, 1.0 at full fruiting). 240 m² = 30 m × 8 m as built. 0.7 means the greenhouse (shade, little wind) uses about 70% of the outside demand — a starting value: lower it if the soil stays wet, raise it if plants wilt.</p>
+    <h3>📍 Greenhouse locations (entrance GPS)</h3>
+    ${s.greenhouses.map((g, i) => { const p = (s.ghLoc || {})[g]; return `<div class="field"><label for="c_loc${i}">${esc(g)}</label>
+      <input id="c_loc${i}" name="loc_${i}" type="text" placeholder='2°02&#39;19.3"N 45°17&#39;26.1"E or 2.038694, 45.290583' value="${p ? esc(p.lat + ', ' + p.lon) : ''}">
+      ${p ? `<small class="hint">${esc(toDms(p.lat, p.lon))} · <a href="${mapUrl(p.lat, p.lon)}" target="_blank" rel="noopener">🗺️ Open map</a></small>` : ''}</div>`; }).join('')}
+    <p class="hint">Paste from Google Maps in either form (degrees-minutes-seconds or decimal). Used to identify each greenhouse on GAP reports. Empty = not set.</p>
+    <h3>🌤️ Weather location</h3>
+    <div class="grid2">
+      <div class="field"><label for="c_place">Place name</label><input id="c_place" name="place" type="text" value="${esc(s.place || '')}"></div>
+      <div class="field"><label for="c_lat">Latitude</label><input id="c_lat" name="lat" type="number" step="any" value="${esc(s.lat)}"></div>
+      <div class="field"><label for="c_lon">Longitude</label><input id="c_lon" name="lon" type="number" step="any" value="${esc(s.lon)}"></div>
+      <div class="field"><label>&nbsp;</label><button type="button" class="btn" data-action="use-my-location">📍 Use this phone's location</button></div>
+    </div>
+    <p class="hint">Set to halfway between the greenhouse entrances. The weather is taken for this point every morning (free, Open-Meteo.com). <button type="button" class="btn small" data-action="wx-from-gh">Use the greenhouses' midpoint</button></p>
+    <button class="btn primary" type="submit">💾 Save for everyone</button>
+  </form>
+  <div class="card">
+    <h3>📊 Data & downloads</h3>
+    <p class="muted">Only supervisors see these. The full data is always in the Google Sheet owned by the project account.</p>
+    <div class="actions">
+      <a class="btn" href="#/reports">📊 Reports</a>
+      <button class="btn" data-action="export-csv">⬇ Records (Excel CSV)</button>
+      <button class="btn" data-action="backup">⬇ Full backup</button>
+      <label class="btn">⬆ Restore backup<input type="file" accept=".json,application/json" data-action="restore" hidden></label>
+    </div>
+  </div>
+  <div class="card">
+    <h3>📤 Share the app</h3>
+    <p class="muted">The setup link opens the app already connected to the team server. It contains no password: each intern still logs in with their own username and password.</p>
+    <div class="actions">
+      <button class="btn" data-action="share-setup">🔗 Share setup link</button>
+      <button class="btn" data-action="share-app">Share plain app link</button>
+    </div>
+  </div>
+  ${remindersCard()}
+  <div class="card">
+    <h3>🔌 Connection</h3>
+    <p class="muted" style="word-break:break-all">Sync link: ${esc(s.syncUrl)}</p>
+    <div class="actions"><button class="btn" data-action="sync-now">⟳ Sync now</button><a class="btn" href="#/help?s=data">🔐 Who can see the data?</a></div>
+  </div>
+  <p class="muted" style="text-align:center">SNU Greenhouse Farm Records v${APP_VERSION} · Somali National University, Department of General Agriculture</p>`;
+}
+const MAX_MONTHS = 4;
+function userFormHtml(u) {
+  const edit = !!u;
+  u = u || { role: 'intern' };
+  const monthOpts = (edit ? '<option value="">Keep the end date</option>' : '') +
+    [1, 2, 3, 4].map(m => `<option value="${m}" ${!edit && m === MAX_MONTHS ? 'selected' : ''}>${m} month${m > 1 ? 's' : ''}${edit ? ' from today' : ''}</option>`).join('');
+  return `<form data-form="adduser" data-mode="${edit ? 'edit' : 'new'}" style="margin-top:.6rem">
+    ${edit ? `<p><b>Editing ${esc(u.name)}</b> <button type="button" class="btn small" data-action="user-form-cancel">Cancel</button></p>` : ''}
+    <div class="grid2">
+      <div class="field"><label class="req" for="u_name">Full name</label><input id="u_name" name="name" type="text" value="${esc(u.name || '')}" placeholder="Amina Hassan Ali" required data-gen></div>
+      <div class="field"><label for="u_sid">Student ID</label><input id="u_sid" name="studentId" type="text" value="${esc(u.studentId || '')}" placeholder="SNU/AGR/2023/045" data-gen></div>
+      <div class="field"><label for="u_email">E-mail</label><input id="u_email" name="email" type="email" value="${esc(u.email || '')}" placeholder="name@snu.edu.so"></div>
+      <div class="field"><label for="u_phone">Phone (WhatsApp)</label><input id="u_phone" name="phone" type="tel" value="${esc(u.phone || '')}" placeholder="+252 61 …"></div>
+      <div class="field"><label for="u_role">Role</label><select id="u_role" name="role" ${u.main ? 'disabled' : ''}><option value="intern" ${u.role === 'intern' ? 'selected' : ''}>Intern</option><option value="supervisor" ${u.role === 'supervisor' ? 'selected' : ''}>Supervisor</option></select></div>
+      ${u.main ? '' : `<div class="field"><label for="u_months">Access for</label><select id="u_months" name="months">${monthOpts}</select></div>`}
+      <div class="field"><label class="req" for="u_user">Username ${edit ? '' : '<small>(made from name + ID)</small>'}</label><input id="u_user" name="username" type="text" autocapitalize="none" spellcheck="false" value="${esc(u.username || '')}" ${edit ? 'readonly' : ''} required></div>
+      ${edit ? '' : `<div class="field"><label class="req" for="u_pw">Password <small>(generated)</small></label><input id="u_pw" name="password" type="text" autocomplete="off" value="${esc(newPassword())}"></div>`}
+    </div>
+    ${u.main ? '' : `<div class="field"><label><input type="checkbox" name="leader" ${u.leader ? 'checked' : ''}> 🎖️ <b>Intern leader</b> — can plan tasks and assign them to the team (interns only)</label></div>`}
+    <button class="btn primary" type="submit">${edit ? '💾 Save changes' : '🔑 Create login'}</button>
+  </form>`;
+}
+/* amina.0045 from "Amina Hassan" + "SNU/2023/0045"; amina.h when there is no ID. */
+function makeUsername(name, sid) {
+  const parts = String(name).toLowerCase().normalize('NFD').replace(/[^a-z\s]/g, '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '';
+  const digits = String(sid || '').replace(/\D/g, '');
+  let u = parts[0] + (digits ? '.' + digits.slice(-4) : parts[1] ? '.' + parts[1][0] : '');
+  const base = u; let n = 2;
+  while (_users.some(x => x.username === u)) u = base + (n++);
+  return u.slice(0, 40);
+}
+function newPassword() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let p = '';
+  const r = crypto.getRandomValues(new Uint32Array(8));
+  r.forEach(n => { p += chars[n % chars.length]; });
+  return p;
+}
+function credText(u, pw) {
+  return `SNU Greenhouse Records — your login\n\nApp: ${appUrl()}#setup=${btoa(unescape(encodeURIComponent(JSON.stringify({ u: S.settings.syncUrl }))))}\nUsername: ${u.username}\nPassword: ${pw}\n` +
+    (u.expires ? `Access until: ${niceDate(u.expires)}\n` : '') + `\nKeep your password private. Forgot it or need help? ${contactText()}`;
+}
+/* Shown once after creating a login or giving a new password. */
+function showCredentials(u, pw) {
+  const box = $('#credBox');
+  if (!box) return;
+  const text = credText(u, pw);
+  const phone = String(u.phone || '').replace(/[^\d]/g, '');
+  box.dataset.text = text;
+  box.innerHTML = `<div class="alert ok" style="margin-top:.6rem"><b>Login for ${esc(u.name)}</b><br>
+    Username: <b style="user-select:all">${esc(u.username)}</b><br>Password: <b style="user-select:all">${esc(pw)}</b>
+    ${u.expires ? `<br>Access until: <b>${esc(niceDate(u.expires))}</b>` : ''}
+    <p class="hint">Shown only now. Send it to the student privately.</p>
+    <div class="actions">
+      <button class="btn small" data-action="cred-copy">📋 Copy</button>
+      ${phone ? `<a class="btn small" target="_blank" rel="noopener" href="https://wa.me/${phone}?text=${encodeURIComponent(text)}">WhatsApp</a>` : ''}
+      ${u.email ? `<a class="btn small" href="mailto:${esc(u.email)}?subject=${encodeURIComponent('SNU Greenhouse Records login')}&body=${encodeURIComponent(text)}">✉️ E-mail</a>` : ''}
+      <button class="btn small" data-action="cred-share">📤 Share</button>
+      <button class="btn small" data-action="cred-close">Done</button>
+    </div></div>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function accessText(u) {
+  if (u.main) return 'main supervisor · no end date';
+  if (!u.expires) return 'no end date';
+  if (u.daysLeft < 0) return `<span style="color:var(--bad)">access ended ${esc(niceDate(u.expires))}</span>`;
+  return `<span style="${u.daysLeft <= 14 ? 'color:var(--warn,#e65100)' : ''}">until ${esc(niceDate(u.expires))} (${u.daysLeft} days)</span>`;
+}
+let _users = [];
+async function loadUsers() {
+  const box = $('#usersBox');
+  if (!box) return;
+  if (!navigator.onLine) { box.innerHTML = '<p class="muted">Connect to the internet to manage logins.</p>'; return; }
+  try { _users = (await Sync.api('users')).users; renderUsers(); }
+  catch (e) {
+    if (e.code === 'auth' || e.code === 'disabled') return loginLost(e);
+    box.innerHTML = `<p class="muted">Could not load logins: ${esc(e.message)}</p>`;
+  }
+}
+function renderUsers() {
+  const box = $('#usersBox');
+  if (!box) return;
+  const order = u => (u.main ? 0 : u.role === 'supervisor' ? 1 : 2) + (u.active ? 0 : 3);
+  const list = _users.slice().sort((a, b) => order(a) - order(b) || String(a.name).localeCompare(b.name));
+  const btn = (act, u, label, cls = '') => `<button class="btn small ${cls}" data-action="${act}" data-u="${esc(u.username)}">${label}</button>`;
+  box.innerHTML = list.length ? `<ul class="list">${list.map(u => `
+    <li class="item" style="flex-wrap:wrap">
+      <span class="ico">${u.main ? '⭐' : u.role === 'supervisor' ? '🔑' : u.leader ? '🎖️' : '🧑‍🌾'}</span>
+      <div class="main"><b>${esc(u.name)} ${u.active ? '' : '<span style="color:var(--bad)">· blocked</span>'}${u.username === S.settings.username ? ' <small class="muted">(you)</small>' : ''}</b>
+        <small>${esc(u.username)} · ${u.main ? 'main supervisor' : u.leader ? 'intern leader' : u.role}${u.studentId ? ' · ID ' + esc(u.studentId) : ''}</small>
+        <small>${[u.phone, u.email].filter(Boolean).map(esc).join(' · ')}</small>
+        <small>${u.main ? '' : accessText(u) + ' · '}${activityHtml(u)}</small></div>
+      <div class="row wrap" style="gap:.3rem">
+        ${btn('user-edit', u, '✏️ Edit')}
+        ${u.main ? '' : btn('user-renew', u, '🔄 Renew') + btn('user-reset', u, '🔑 New password') +
+          (u.role === 'intern' ? btn('user-leader', u, u.leader ? 'Remove leader' : '🎖️ Make leader') : '') +
+          btn('user-role', u, 'Make ' + (u.role === 'supervisor' ? 'intern' : 'supervisor')) +
+          btn('user-toggle', u, u.active ? 'Block' : 'Unblock', u.active ? 'danger' : '')}
+      </div>
+    </li>`).join('')}</ul>` : '<p class="muted">No logins yet.</p>';
+}
+/* Returns the server answer ({username, expires, users}) or null. */
+async function saveUser(user, okMsg) {
+  try { const r = await Sync.api('saveUser', { user }); _users = r.users; renderUsers(); if (okMsg) toast(okMsg, 4000); return r; }
+  catch (e) { toast(/fetch|network|load failed/i.test(e.message) ? 'Connect to the internet to manage logins.' : e.message, 5000); return null; }
+}
+
+/* ---------- help contact ---------- */
+const phoneNice = p => p.replace(/^\+252(\d{2})(\d{3})(\d{4})$/, '+252 $1 $2 $3');
+const contactText = () => `${HELP_CONTACT.name} (${HELP_CONTACT.role.toLowerCase()}) — ${phoneNice(HELP_CONTACT.phone)} · ${HELP_CONTACT.email}`;
+function contactHtml(compact) {
+  const c = HELP_CONTACT, wa = 'https://wa.me/' + c.phone.replace(/\D/g, '');
+  const links = `<a class="btn small" href="tel:${esc(c.phone)}">📞 Call</a>
+    <a class="btn small" href="${wa}" target="_blank" rel="noopener">💬 WhatsApp</a>
+    <a class="btn small" href="mailto:${esc(c.email)}?subject=${encodeURIComponent('SNU Records app — help')}">✉️ E-mail</a>`;
+  if (compact) return `<p class="contact muted">🆘 Need help? <b>${esc(c.name)}</b>, ${esc(c.role.toLowerCase())} · ${esc(phoneNice(c.phone))} · ${esc(c.email)}<br>${links}</p>`;
+  return `<div class="card contact"><h3>🆘 Need help?</h3>
+    <p><b>${esc(c.name)}</b> — ${esc(c.role)}<br>📱 ${esc(phoneNice(c.phone))}<br>✉️ ${esc(c.email)}</p>
+    <p class="muted">For a forgotten password, a login that ended, a problem with the app or a question about the work. Send your name, student ID and a photo of the screen if something looks wrong.</p>
+    <div class="actions">${links}</div></div>`;
+}
+
+/* ---------- GPS helpers ---------- */
+// Accepts 2°02'19.3"N 45°17'26.1"E, 2 02 19.3 N 45 17 26.1 E, or 2.038694, 45.290583.
+function parseGps(text) {
+  const t = String(text || '').trim().replace(/[′’']/g, "'").replace(/[″”"]|''/g, '"');
+  const dec = t.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+  let lat, lon;
+  if (dec) { lat = Number(dec[1]); lon = Number(dec[2]); }
+  else {
+    const parts = [...t.matchAll(/(\d+(?:\.\d+)?)\s*°?\s*(?:(\d+(?:\.\d+)?)\s*'?\s*)?(?:(\d+(?:\.\d+)?)\s*"?\s*)?([NSEW])/gi)];
+    if (parts.length !== 2) return null;
+    const val = m => (Number(m[1]) + Number(m[2] || 0) / 60 + Number(m[3] || 0) / 3600) * (/[SW]/i.test(m[4]) ? -1 : 1);
+    const ns = parts.find(m => /[NS]/i.test(m[4])), ew = parts.find(m => /[EW]/i.test(m[4]));
+    if (!ns || !ew) return null;
+    lat = val(ns); lon = val(ew);
+  }
+  if (isNaN(lat) || isNaN(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
+}
+function toDms(lat, lon) {
+  const one = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), mf = (a - d) * 60, m = Math.floor(mf), s = (mf - m) * 60;
+    return `${d}°${String(m).padStart(2, '0')}'${s.toFixed(1).padStart(4, '0')}"${v < 0 ? neg : pos}`; };
+  return one(lat, 'N', 'S') + ' ' + one(lon, 'E', 'W');
+}
+const mapUrl = (lat, lon) => `https://www.google.com/maps?q=${lat},${lon}`;
+function ghLocHtml(gh) {
+  const list = S.settings.greenhouses.filter(g => ghMatch(g, gh) && (S.settings.ghLoc || {})[g]);
+  return list.map(g => { const p = S.settings.ghLoc[g]; return `${esc(g)}: ${esc(toDms(p.lat, p.lon))} <a class="noprint" href="${mapUrl(p.lat, p.lon)}" target="_blank" rel="noopener">🗺️</a>`; }).join(' · ');
+}
+
+/* ---------- TEAM (who is on the team; supervisors also see who is active) ---------- */
+function renderTeam() {
+  return `<h1>👥 Team</h1>
+    <p class="muted">${isSup() ? '🟢 = using the app now (the app checks in every few minutes while it is open). "Last active" = the last time their app synced.' : 'The people on the SNU greenhouse team.'}</p>
+    <div id="teamBox">${teamHtml(S.team || [])}</div>
+    ${isMain() ? '<p class="muted">Add, renew or block logins in ⚙️ → Team logins. Make an intern the leader there (🎖️ Make leader).</p>' : ''}`;
+}
+function teamHtml(list) {
+  if (!list.length) return '<p class="muted">The team list appears after the first sync with internet.</p>';
+  const day = today();
+  const order = u => (u.main ? 0 : u.role === 'supervisor' ? 1 : u.leader ? 2 : 3);
+  return `<ul class="list">${list.slice().sort((a, b) => order(a) - order(b) || String(a.name).localeCompare(b.name)).map(u => {
+    const recs = records().filter(r => r.owner === u.username && r.date === day).length;
+    const myTasks = occurrencesOn(tasks().filter(t => taskIsFor(t, u.username)), day).length;
+    return `<li class="item">${avatarHtml(u.name, u.photo)}
+      <div class="main"><b>${esc(u.name)}${u.username === S.settings.username ? ' <small class="muted">(you)</small>' : ''}</b>
+        <small>${u.main ? '⭐ Main supervisor' : u.role === 'supervisor' ? '🔑 Supervisor' : u.leader ? '🎖️ Intern leader' : '🧑‍🌾 Intern'}</small>
+        ${u.lastSeen !== undefined ? `<small>${activityHtml(u)}</small>` : ''}
+        <small>Today: ${myTasks} task${myTasks === 1 ? '' : 's'} planned · ${recs} record${recs === 1 ? '' : 's'} saved</small></div></li>`;
+  }).join('')}</ul>`;
+}
+async function loadTeam() {
+  if (!navigator.onLine) return;
+  try {
+    const r = await Sync.api('team');
+    S.team = r.team;
+    await DB.metaSet('team', r.team.map(({ photo, lastSeen, activeMinutes, ...rest }) => rest));
+    const me = r.team.find(u => u.username === S.settings.username);
+    if (me && me.photo !== S.settings.photo) { S.settings.photo = me.photo || ''; await saveSettings(S.settings); }
+    if ($('#teamBox')) $('#teamBox').innerHTML = teamHtml(r.team);
+  } catch (e) { if (e.code === 'auth' || e.code === 'disabled') loginLost(e); }
+}
+
+/* ---------- PROFILE ---------- */
+/* Square, small photo (fits in the Users sheet). */
+function resizeAvatar(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.width, img.height), c = document.createElement('canvas');
+      c.width = c.height = 160;
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 160, 160);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.75));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+async function submitProfile(form) {
+  const name = form.elements.name.value.trim().replace(/\s+/g, ' ');
+  if (name.length < 2) { toast('Write your name (at least 2 letters)'); return; }
+  const payload = { name };
+  if (form.elements.photo.value !== '__keep__') payload.photo = form.elements.photo.value;
+  try {
+    const r = await Sync.api('profile', payload);
+    Object.assign(S.settings, { user: r.name, photo: r.photo || '' });
+    await saveSettings(S.settings);
+    const t = (S.team || []).find(u => u.username === S.settings.username);
+    if (t) { t.name = r.name; await DB.metaSet('team', S.team.map(({ photo, lastSeen, activeMinutes, ...rest }) => rest)); }
+    toast('Profile saved ✔');
+    route();
+  } catch (e) { toast(/fetch|network|load failed/i.test(e.message) ? 'Connect to the internet to change your profile.' : e.message, 5000); }
+}
+
+/* ---------- CALENDAR SUBSCRIPTION (daily plan + own tasks, refreshed by the calendar app) ---------- */
+async function connectCalendar(reset) {
+  const box = $('#calBox');
+  if (!box) return;
+  if (!navigator.onLine) { toast('Connect to the internet to get your calendar link.'); return; }
+  if (reset && !confirm('Make a new calendar link? The old link stops working; add the new one to your calendar again.')) return;
+  try {
+    const r = await Sync.api('calendar', { reset: !!reset });
+    const url = S.settings.syncUrl + (S.settings.syncUrl.includes('?') ? '&' : '?') + 'cal=' + r.key;
+    const webcal = url.replace(/^https?:/, 'webcal:');
+    box.dataset.url = url;
+    box.innerHTML = `<div class="alert ok" style="margin-top:.6rem">
+      <b>📅 Your private calendar link</b>
+      <p style="margin:.3rem 0">Every morning at <b>6:30</b> your calendar shows <b>today's farm plan</b> (🌅 morning, ☀️ noon, 🌇 afternoon) and rings before each of <b>your</b> tasks — 14 days ahead, even with no internet.</p>
+      <div class="actions">
+        <a class="btn small primary" target="_blank" rel="noopener" href="https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}">Google Calendar (Android)</a>
+        <a class="btn small" href="${esc(webcal)}">iPhone / Outlook</a>
+        <button class="btn small" data-action="cal-copy">📋 Copy link</button>
+        <button class="btn small" data-action="calendar-reset">New link</button>
+      </div>
+      <p class="hint">Google: tap the button, sign in, then <b>Add</b>. On Android, open Google Calendar → ☰ → Settings → the new "SNU Greenhouse" calendar → turn on <b>Sync</b>. iPhone: tap the button → <b>Subscribe</b>. Calendars update the list by themselves every few hours (Google: up to a day), so a task added today may show tomorrow. Keep the link private — anyone with it sees your task list.</p>
+    </div>`;
+  } catch (e) { toast(/fetch|network|load failed/i.test(e.message) ? 'Connect to the internet to get your calendar link.' : e.message, 5000); }
+}
+
+/* ---------- GUIDE ---------- */
+function renderHelp() {
+  const open = (new URLSearchParams(location.hash.split('?')[1] || '')).get('s');
+  const sec = (id, title, body) => `<details class="card help" ${open === id || (!open && id === 'start') ? 'open' : ''} id="h-${id}"><summary><b>${title}</b></summary><div class="helpbody">${body}</div></details>`;
+  const types = RECORD_TYPES.map(t => `<li><b>${t.icon} ${esc(t.label)}</b> — ${esc(t.help || '')}</li>`).join('');
+  return `
+  <h1>How to use the app</h1>
+  <p class="muted">SNU Greenhouse farm record book. One rule: <b>record it on the same day</b>, right after you do the work.</p>
+  ${sec('start', '1. First time on a new phone', `<ol>
+    <li>Open the <b>setup link</b> your supervisor sent (WhatsApp/Telegram).</li>
+    <li>Log in with <b>your own</b> username and password. Never use someone else's login — every record shows who made it.</li>
+    <li><b>Install the app</b> on your phone: <a class="btn small primary" href="#/install">📲 Show me how</a><br>Android: Chrome <b>⋮ → Install app</b>. iPhone: Safari <b>Share → Add to Home Screen</b>. Then always open it from the <b>SNU Records</b> icon.</li>
+    <li>Go to <b>📅 Tasks → 📅 Connect my calendar</b> (Google Calendar or iPhone). Every morning at 6:30 it shows your farm plan and rings before each of your tasks. Also tap <b>🔔 Turn on app reminders</b>.</li>
+    <li>Add your photo: <b>⚙️ → ✏️ Edit my profile</b>.</li>
+    <li>You need internet to log in the first time. After that the app works with no internet.</li></ol>`)}
+  ${sec('daily', '2. Every day', `<ol>
+    <li>Open the app. <b>🏠 Today</b> shows <b>your</b> tasks under the three work sessions — 🌅 <b>Morning 7–9 AM</b>, ☀️ <b>Noon 12–1 PM</b>, 🌇 <b>Afternoon 4–6 PM</b> — and any warnings (e.g. do-not-harvest after a spray). Tap <b>👥 Whole team</b> to see everyone's tasks.</li>
+    <li>Look at the <b>💧 irrigation advice</b>: how much water the crop needs today, worked out from the weather.</li>
+    <li>Do the task → tap <b>Record</b> next to it → check the values → <b>💾 Save</b>. The task gets a ✓.</li>
+    <li>Did other work? Tap the big <b>＋</b> and choose what you did.</li>
+    <li>Saw a problem (leak, pests, torn net)? Record <b>🔍 Plant health</b> or <b>🔧 Problem</b> and add a photo.</li>
+    <li>If you only need to tick a task (no form), tap the circle on the right.</li></ol>`)}
+  ${sec('types', '3. What each form is for', `<ul>${types}</ul>`)}
+  ${sec('leader', '🎖️ Intern leader and assigning tasks', `<ul>
+    <li>The supervisor and the <b>intern leader</b> plan the tasks. The main supervisor chooses the leader (⚙️ → Team logins → 🎖️ Make leader).</li>
+    <li>To assign: <b>📅 Tasks → ＋ Task</b> (or ＋ Assign a task on a chosen day). Choose <b>who</b> (one or more people, yourself included, or 👥 Everyone), the <b>session</b> (morning, noon, afternoon), the date and whether it repeats.</li>
+    <li>Example: next Tuesday, Amina, Hodan and Abdi do pruning → pick the date, tap the three names, Session 🌅 Morning, Repeat: Once.</li>
+    <li>Daily routine for the whole team (irrigation, climate reading, hygiene) → 👥 Everyone, Repeat: Every day.</li>
+    <li>The leader can change or delete only the tasks the leader made. Everyone records their own work as usual.</li></ul>`)}
+  ${sec('fert', '🧪 Fertilizer guide for cucumber (note)', (() => {
+    const a = Number(S.settings.area) || 240;
+    const row = st => { const f = FERT_STAGE[st.key]; return `<tr><td>${st.icon} ${esc(st.label)}<br><small>days ${st.from}${st.to === Infinity ? '+' : '–' + st.to}</small></td>
+      <td>${gPerGh(f.n)}</td><td>${f.p ? gPerGh(f.p) : '–'}</td><td>${gPerGh(f.k)}</td><td>${f.ca ? gPerGh(f.ca[0]) + '–' + gPerGh(f.ca[1]) : '–'}</td><td>${f.mg ? gPerGh(f.mg[0]) + '–' + gPerGh(f.mg[1]) : 'some'}</td></tr>
+      <tr><td colspan="6"><small>${esc(f.note)}</small></td></tr>`; };
+    return `<p><b>What the crop needs.</b> Cucumber is a heavy feeder: it needs most <b>potassium (K)</b>, then <b>nitrogen (N)</b>, then phosphorus (P), plus calcium (Ca) and magnesium (Mg). Each tonne of fruit takes away about 0.8–1.35 kg N, 0.3–0.9 kg P₂O₅ and 1.35–2.25 kg K₂O.</p>
+    <p><b>Whole season, one greenhouse (${a} m²):</b> about N ${fmt(200 * a / 10000, 1)}–${fmt(240 * a / 10000, 1)} kg · P₂O₅ ${fmt(130 * a / 10000, 1)}–${fmt(150 * a / 10000, 1)} kg · K₂O ${fmt(300 * a / 10000, 1)}–${fmt(350 * a / 10000, 1)} kg (greenhouse cucumber in soil, 120–150 t/ha).</p>
+    <p><b>Daily guide by crop stage</b> — grams of nutrient (not of fertilizer product) per greenhouse per day:</p>
+    <div class="scrollx"><table class="data"><tr><th>Stage</th><th>N</th><th>P₂O₅</th><th>K₂O</th><th>CaO</th><th>MgO</th></tr>${CROP_STAGES.map(row).join('')}</table></div>
+    <p class="hint">To turn nutrient into product: grams of product = grams of nutrient ÷ % in the bag × 100. Example: 15-30-15 has 15% N, so 84 g N needs 84 ÷ 15 × 100 = 560 g of 15-30-15 (which also gives 168 g P₂O₅ — more phosphorus than the fruiting crop needs; a high-potassium grade suits fruiting better). Fertigating every 4 days → multiply the daily amount by 4.</p>
+    <p><b>Best practice</b></p>
+    <ol>
+      <li><b>Follow the supervisor's plan</b> — never guess a rate. Right product, right amount, right time, right place.</li>
+      <li><b>Test first:</b> a soil test before the season and a water test (EC, pH). Most phosphorus, calcium (lime) and magnesium can go in the soil <b>before sowing</b> as base fertilizer.</li>
+      <li><b>Little and often</b> with the drip water, in the <b>morning</b> session: run clean water 5–10 min → fertilizer → clean water 5–10 min to flush the lines.</li>
+      <li><b>Never mix calcium fertilizers</b> (calcium nitrate, D3 Funa-Ca) <b>with phosphate or sulphate fertilizers</b> (15-30-15, DAP, MAP, potassium or magnesium sulphate) in the same tank — they form a sludge that <b>blocks the emitters</b>. Use two tanks or different days.</li>
+      <li><b>Check the solution</b> if you have a meter: EC at the drippers not above <b>2.2 mS/cm</b> (dS/m), pH <b>5.5–6.5</b>. Young plants: weaker solution.</li>
+      <li><b>Calcium</b> from fruit set to the end of harvest; <b>magnesium</b> all season — cucumber is very sensitive to magnesium shortage.</li>
+      <li><b>Foliar feeding:</b> label rate only, early morning or late afternoon — never in the noon heat (leaf burn) or just before rain.</li>
+      <li><b>Common hunger signs</b> (tell the supervisor, record 🔍 Plant health with a photo): pale older leaves = nitrogen · yellow between the veins of older leaves = magnesium · brown, dry leaf edges and fruits thin at the stem end = potassium · young leaves yellow with green veins = iron · young leaves cupped or burnt at the edge = calcium.</li>
+      <li><b>Too much is harmful:</b> salt burn, soft leaves that attract pests, wasted money and polluted water.</li>
+      <li><b>GAP:</b> gloves, mask and boots when handling fertilizer · store bags dry, off the floor, away from pesticides, food and water sources · <b>record every application</b> in 🧪 Fertilizer (product, amount, water, greenhouse) — this is your GAP record.</li>
+    </ol>
+    <p class="hint">Figures: Haifa Group cucumber crop guides (greenhouse, soil-grown); ICL cucumber guide (EC, Mg). They are general guides from Europe and Israel — adjust with soil tests and the supervisor's experience at SNU.</p>`;
+  })())}
+  ${sec('water', '💧 Irrigation advice and VPD', `<p><b>Water need</b> is worked out each day from the free weather data (FAO-56 method):</p>
+    <p style="text-align:center"><b>Need (litres) = ET₀ × Kc × inside factor × area ÷ 0.9</b></p>
+    <ul><li><b>ET₀</b> (mm): how much water the weather pulls out of a grass field today (Open-Meteo, outside).</li>
+    <li><b>Kc</b>: cucumber's share of it, by <b>crop stage</b> (days after sowing):
+      <table class="data"><tr><th>Stage</th><th>Days</th><th>Watering</th><th>Kc</th></tr>
+      ${CROP_STAGES.map(st => `<tr><td>${st.icon} ${esc(st.label)}</td><td>${st.from}${st.to === Infinity ? '+' : '–' + st.to}</td><td>${st.water}</td><td>${stageKc(st.key)}</td></tr>`).join('')}</table>
+      The supervisor sets the sowing date of each greenhouse (and can adjust the Kc values) in Farm settings.</li>
+    <li><b>Inside factor</b> (${S.settings.ghFactor}): a greenhouse with shade and little wind needs less than outside. A starting value — the supervisor adjusts it.</li>
+    <li><b>Area</b> ${S.settings.area} m² (30 m × 8 m); <b>0.9</b> = drip efficiency.</li>
+    <li>Minutes = litres ÷ (${S.settings.emitters} emitters × ${S.settings.flow} L/h) × 60.</li></ul>
+    <p>It is a guide: always check the soil and the plants. The supervisor decides.</p>
+    <p><b>VPD</b> (vapour pressure deficit, kPa) tells how dry the air feels to the plant. Read the <b>temperature and humidity together</b> in each session in the 🌡️ Climate form; the app works it out. Daytime guide for cucumber: 🟢 about 0.75–1.35 kPa good; 🟡 lower = humid (disease risk) or higher = dry; 🔴 below 0.4 = very humid, above 2.0 = very dry/hot.</p>`)}
+  ${sec('sync', '4. Internet and sync', `<p>Everything is saved on the phone first, then sent to the team Google Sheet.</p>
+    <table class="data"><tr><th>Top bar</th><th>Meaning</th></tr>
+    <tr><td>✔ Synced</td><td>Everything is in the team sheet.</td></tr>
+    <tr><td>⟳ 3 to sync</td><td>Sending in a moment.</td></tr>
+    <tr><td>📶 No signal · 3 waiting</td><td>Saved on your phone. Sent automatically when internet returns.</td></tr>
+    <tr><td>🔒 Not logged in</td><td>Log in again (password changed or session ended).</td></tr></table>
+    <p>Tap the top bar to sync now. An <span style="color:#ffb300">orange dot</span> on a record means it has not been sent yet. <b>Do not uninstall the app or log out while records are waiting.</b></p>`)}
+  ${sec('gap', '5. Safety and GAP rules', `<ul>
+    <li>After a <b>🛡️ spray</b>, always enter the <b>PHI</b> (pre-harvest interval, days) from the product label. Everyone then sees <i>"Do not harvest before …"</i>.</li>
+    <li>The <b>🥒 Harvest</b> form turns red if it is not yet safe. Do not harvest — tell your supervisor.</li>
+    <li>Protective clothing is a must for every spray and fertilizer job. Record it honestly.</li>
+    <li>Record every visitor in the <b>🪪 Visitor log</b> and explain the hygiene rules.</li>
+    <li>Fill the irrigation record for <b>every session</b> (morning, noon, afternoon).</li></ul>`)}
+  ${sec('fix', '6. Mistakes and changes', `<ul>
+    <li>Open the record in <b>📒 Records</b> → <b>✏️ Edit</b> or <b>🗑 Delete</b>. You can change only <b>your own</b> records; ask the supervisor for others.</li>
+    <li><b>⧉ Same again</b> copies a record — handy for the next irrigation session.</li>
+    <li>Deleted records stay in the Google Sheet marked DELETED, so nothing is lost by accident.</li>
+    <li>Forgot your password? Only the <b>main supervisor</b> can give you a new one — send them your name and student ID.</li>
+    <li>Your login works for up to 4 months. The app warns you 2 weeks before it ends; ask the main supervisor to renew it if needed.</li></ul>`)}
+  ${sec('data', '7. Where is the data and who can see it?', `
+    <table class="data">
+    <tr><th>Where</th><th>What is there</th><th>Who can see it</th></tr>
+    <tr><td>Your phone</td><td>A copy of the team's records and tasks, so the app works offline.</td><td>Anyone using your phone while you are logged in. Logging out removes it from the phone.</td></tr>
+    <tr><td>The Google Sheet</td><td>The master copy of every record, task and login (passwords are stored scrambled, never in plain text).</td><td>Only the project's Google account and the people the supervisor shares the Sheet with.</td></tr>
+    <tr><td>Google Drive folder <i>SNU Greenhouse Record Photos</i></td><td>The photos.</td><td>Private. Logged-in app users see them in the app.</td></tr></table>
+    <ul style="margin-top:.6rem">
+    <li><b>Interns</b> can add records, tick tasks and see the team's records and tasks. They can change only their own records and cannot download data. Each intern can change their own display name and photo.</li>
+    <li>The <b>intern leader</b> can also plan tasks and assign them to team members.</li>
+    <li>Supervisors see on the 👥 Team page who is active now and when each person last used the app.</li>
+    <li><b>Supervisors</b> can also plan tasks, change farm settings, see reports and download data (Excel, PDF, backup).</li>
+    <li>The <b>main supervisor</b> (owner of the Google Sheet) is the only one who creates, renews, resets and blocks logins.</li>
+    <li>Each login works for up to <b>4 months</b>. A blocked or expired login stops working at the next sync, and the team records are removed from that phone. Past records stay in the Sheet.</li></ul>`)}
+  ${isSup() ? sec('sup', '8. For the supervisor', `<ul>
+    <li><b>Logins</b> (main supervisor): ⚙️ → Team logins → ＋ Add a student. Type name, student ID, e-mail and phone; the username and password are made for you. Send them by WhatsApp/e-mail from the green box. 🔄 Renew gives 1–4 more months; 🔑 New password when a student forgets theirs; Block when the internship ends.</li>
+    <li><b>Plan the season:</b> 📅 Tasks → 🌱 Load season plan (from the Spring 2026 plans), then edit or pause tasks; assign tasks to interns by name.</li>
+    <li><b>Farm settings</b> (greenhouses, emitters, flow, reminder time) are sent to every phone.</li>
+    <li><b>Reports:</b> 📊 water, harvest, sales, sprays, task completion; print to PDF or export to Excel.</li>
+    <li><b>Google Sheet:</b> one tab per record type. Do not edit the <i>_data</i> or <i>Users</i> tabs by hand. Menu 🌱 SNU Records → morning report e-mails, Telegram reminders, emergency password reset.</li>
+    <li>You can correct any intern's record; the record then shows "Changed by" with your name.</li></ul>`) : ''}
+  ${contactHtml()}
+  <p style="text-align:center" class="muted">Internship coordinators: Ibrahim Jamal &amp; Yasin Sh. Camir.</p>`;
+}
+async function submitConfig(form) {
+  const config = {
+    greenhouses: form.elements.gh.value.split(',').map(x => x.trim()).filter(Boolean),
+    emitters: Number(form.elements.emitters.value) || DEFAULT_SETTINGS.emitters,
+    flow: Number(form.elements.flow.value) || DEFAULT_SETTINGS.flow,
+    remindMin: Number(form.elements.remindMin.value) || 0,
+    place: form.elements.place.value.trim(),
+    lat: form.elements.lat.value === '' ? undefined : Number(form.elements.lat.value),
+    lon: form.elements.lon.value === '' ? undefined : Number(form.elements.lon.value),
+    area: Number(form.elements.area.value) || DEFAULT_SETTINGS.area,
+    ghFactor: Number(form.elements.ghFactor.value) || DEFAULT_SETTINGS.ghFactor,
+    sowing: {}
+  };
+  S.settings.greenhouses.forEach((g, i) => { const v = form.elements['sow_' + i] && form.elements['sow_' + i].value; if (v) config.sowing[g] = v; });
+  config.kcStages = {};
+  CROP_STAGES.forEach(st => { const v = Number(form.elements['kc_' + st.key] && form.elements['kc_' + st.key].value); if (v > 0) config.kcStages[st.key] = v; });
+  config.ghLoc = {};
+  for (let i = 0; i < S.settings.greenhouses.length; i++) {
+    const el = form.elements['loc_' + i];
+    if (!el || !el.value.trim()) continue;
+    const p = parseGps(el.value);
+    if (!p) { toast(`${S.settings.greenhouses[i]}: GPS not understood. Use 2°02'19.3"N 45°17'26.1"E or 2.038694, 45.290583`, 6000); el.focus(); return; }
+    config.ghLoc[S.settings.greenhouses[i]] = p;
+  }
+  if (!config.greenhouses.length) { toast('Enter at least one greenhouse'); return; }
+  try {
+    const r = await Sync.api('saveConfig', { config });
+    applyConfig(S.settings, r.config);
+    await saveSettings(S.settings);
+    toast('Saved ✔ — every phone gets it at its next sync');
+  } catch (e) { toast(/fetch|network|load failed/i.test(e.message) ? 'Connect to the internet to change farm settings.' : e.message, 5000); }
+}
+async function submitPassword(form) {
+  const oldPassword = form.elements.oldPassword.value, newPassword = form.elements.newPassword.value;
+  if (newPassword.length < 6) { toast('New password: at least 6 characters'); return; }
+  if (newPassword !== form.elements.newPassword2.value) { toast('The two new passwords are not the same'); return; }
+  try { await Sync.api('password', { oldPassword, newPassword }); form.reset(); toast('Password changed ✔'); }
+  catch (e) { toast(/fetch|network|load failed/i.test(e.message) ? 'Connect to the internet to change the password.' : e.message, 5000); }
+}
+async function submitAddUser(form) {
+  const el = form.elements;
+  const edit = form.dataset.mode === 'edit';
+  const old = edit ? _users.find(x => x.username === el.username.value) : null;
+  const user = Object.assign({}, old || { active: true }, {
+    isNew: !edit,
+    name: el.name.value.trim(), studentId: el.studentId.value.trim(), email: el.email.value.trim(), phone: el.phone.value.trim(),
+    username: el.username.value.trim().toLowerCase(),
+    role: old && old.main ? 'supervisor' : el.role.value,
+    months: el.months ? el.months.value : '',
+    leader: el.leader ? el.leader.checked && el.role.value === 'intern' : false
+  });
+  if (!edit) user.password = el.password.value.trim();
+  if (!user.name || !user.username || (!edit && !user.password)) { toast('Fill in the name (the username and password are made for you)'); return; }
+  const r = await saveUser(user, edit ? 'Saved ✔' : '');
+  if (!r) return;
+  if (!edit) showCredentials(Object.assign({}, user, { username: r.username, expires: r.expires }), user.password);
+  resetUserForm();
+}
+function resetUserForm() {
+  const box = $('#userFormBox');
+  if (!box) return;
+  box.innerHTML = '<summary><b>＋ Add a student / login</b></summary>' + userFormHtml();
+  box.open = false;
+}
+function appUrl() { return location.origin + location.pathname; }
+async function shareText(title, text, url) {
+  const data = url ? { title, text, url } : { title, text };
+  if (navigator.share) { try { await navigator.share(data); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const all = url ? text + '\n' + url : text;
+  try { await navigator.clipboard.writeText(all); toast('Copied — paste it in WhatsApp or Telegram'); }
+  catch (e) { prompt('Copy this:', all); }
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', async e => {
+  const chip = e.target.closest('.chip');
+  const chipsBox = chip && chip.parentElement && chip.parentElement.dataset.chips !== undefined ? chip.parentElement : null;
+  if (chipsBox) {
+    e.preventDefault();
+    if (chipsBox.dataset.multi === '1') chip.classList.toggle('on');
+    else { const was = chip.classList.contains('on'); $$('.chip', chipsBox).forEach(c => c.classList.remove('on')); if (!was) chip.classList.add('on'); }
+    if (chipsBox.dataset.chips === 'assignees') {
+      // "Everyone" or named people, not both.
+      const all = $('.chip[data-val="*"]', chipsBox);
+      if (chip === all && all.classList.contains('on')) $$('.chip', chipsBox).forEach(c => { if (c !== all) c.classList.remove('on'); });
+      else if (chip !== all && chip.classList.contains('on')) all.classList.remove('on');
+      if (!$('.chip.on', chipsBox)) all.classList.add('on');
+    }
+    if (chipsBox.dataset.chips === 'session') {
+      // Picking a session moves the time into it (unless a time inside that session is already set).
+      if (!chip.classList.contains('on')) chip.classList.add('on');
+      const f = chipsBox.closest('form'), s = SESSION_BY_KEY[chip.dataset.val];
+      if (f && f.elements.time && !(f.elements.time.value >= s.from && f.elements.time.value < s.to)) f.elements.time.value = s.from;
+    }
+    refreshComputed();
+    return;
+  }
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const a = el.dataset.action;
+  if (['search', 'sched-pick', 'restore'].includes(a)) return;
+  switch (a) {
+    case 'sync-now': doSync(true); break;
+    case 'gh-filter': S.recFilter.gh = el.dataset.gh; route(); break;
+    case 'type-filter': S.recFilter.type = el.dataset.type; history.replaceState(null, '', '#/records'); route(); break;
+    case 'rep-period': S.repPeriod = el.dataset.p; route(); break;
+    case 'rep-gh': S.repGh = el.dataset.gh; route(); break;
+    case 'sched-day': S.schedDay = el.dataset.day; route(); break;
+    case 'cancel-form': history.length > 1 ? history.back() : (location.hash = '#/today'); break;
+    case 'use-estimate': { const f = $('form[data-form="record"]'); f.elements.litres.value = el.dataset.val; break; }
+    case 'use-minutes': { const f = $('form[data-form="record"]'); f.elements.minutes.value = el.dataset.val; refreshComputed(); break; }
+    case 'toggle-done': {
+      const id = doneId(el.dataset.task, el.dataset.day);
+      const existing = S.items.find(i => i.id === id);
+      const task = S.items.find(i => i.id === el.dataset.task);
+      if (existing && !existing.deleted) await saveItem(Object.assign({}, existing, { deleted: true }));
+      else await saveItem({ id, kind: 'done', type: 'done', gh: task ? task.gh : '', date: el.dataset.day, data: { taskId: el.dataset.task, title: task ? task.data.title : '' }, deleted: false, by: S.settings.user, createdAt: existing ? existing.createdAt : 0 });
+      route();
+      break;
+    }
+    case 'delete-record': {
+      if (!confirm('Delete this record? It is also removed from the Google Sheet view (kept as deleted for the audit trail).')) return;
+      const r = S.items.find(i => i.id === el.dataset.id);
+      await saveItem(Object.assign({}, r, { deleted: true }));
+      toast('Record deleted');
+      location.hash = '#/records';
+      break;
+    }
+    case 'delete-task': {
+      if (!confirm('Delete this task and all its future reminders?')) return;
+      const t = S.items.find(i => i.id === el.dataset.id);
+      await saveItem(Object.assign({}, t, { deleted: true }));
+      toast('Task deleted');
+      location.hash = '#/schedule';
+      break;
+    }
+    case 'enable-notify': enableNotify(); break;
+    case 'export-ics': exportIcs(); break;
+    case 'task-scope': S.taskScope = el.dataset.s; route(); break;
+    case 'calendar': connectCalendar(false); break;
+    case 'calendar-reset': connectCalendar(true); break;
+    case 'cal-copy': {
+      const url = $('#calBox').dataset.url;
+      try { await navigator.clipboard.writeText(url); toast('Link copied ✔ — in your calendar choose "Add calendar → From URL"'); }
+      catch (_) { prompt('Copy this link:', url); }
+      break;
+    }
+    case 'photo-remove': {
+      const f = $('form[data-form="profile"]');
+      f.elements.photo.value = '';
+      $('[data-avatar-prev]', f).outerHTML = avatarHtml(f.elements.name.value, '', 'big" data-avatar-prev="1');
+      toast('Photo removed — press 💾 Save profile');
+      break;
+    }
+    case 'user-leader': {
+      const u = _users.find(x => x.username === el.dataset.u);
+      if (!u.leader && !confirm(`Make ${u.name} the intern leader? They can plan tasks and assign them to the team (and change the tasks they made). They still cannot see reports or downloads.`)) return;
+      await saveUser(Object.assign({}, u, { leader: !u.leader }), u.leader ? `${u.name} is no longer leader` : `${u.name} is now the intern leader 🎖️`);
+      break;
+    }
+    case 'print': window.print(); break;
+    case 'export-csv': if (isSup()) exportCsv(); break;
+    case 'logout': logout(); break;
+    case 'nav-back': if (_navPos > 0) history.back(); else if (location.hash && location.hash !== '#/today') location.hash = '#/today'; break;
+    case 'nav-fwd': history.forward(); break;
+    case 'wx-from-gh': {
+      const f = el.closest('form'), pts = [];
+      S.settings.greenhouses.forEach((g, i) => { const p = f.elements['loc_' + i] && parseGps(f.elements['loc_' + i].value); if (p) pts.push(p); });
+      if (!pts.length) { toast('Enter the greenhouse GPS first'); break; }
+      f.elements.lat.value = (pts.reduce((a, p) => a + p.lat, 0) / pts.length).toFixed(4);
+      f.elements.lon.value = (pts.reduce((a, p) => a + p.lon, 0) / pts.length).toFixed(4);
+      toast('Weather point set — press 💾 Save for everyone');
+      break;
+    }
+    case 'use-my-location': {
+      if (!navigator.geolocation) { toast('This device cannot give its location.'); return; }
+      toast('Finding your location…');
+      navigator.geolocation.getCurrentPosition(p => {
+        const f = $('form[data-form="config"]');
+        f.elements.lat.value = p.coords.latitude.toFixed(4);
+        f.elements.lon.value = p.coords.longitude.toFixed(4);
+        toast('Location filled in. Press 💾 Save for everyone.');
+      }, () => toast('Location not available. Allow location for this app, or type it.'), { enableHighAccuracy: true, timeout: 15000 });
+      break;
+    }
+    case 'install': doInstall(); break;
+    case 'install-later': Install.snooze(); refreshInstallUi(); toast('OK — install it any time from ⚙️'); break;
+    case 'forgot-pw':
+      alert(`Only the main supervisor can give you a new password.\n\n${HELP_CONTACT.name}\n📱 ${phoneNice(HELP_CONTACT.phone)} (call or WhatsApp)\n✉️ ${HELP_CONTACT.email}\n\nSend your full name and student ID. You will get a new password.`);
+      break;
+    case 'user-reset': {
+      const u = _users.find(x => x.username === el.dataset.u);
+      if (!confirm(`Give ${u.name} a new password? Their old password stops working and their phone must log in again.`)) return;
+      const pw = newPassword();
+      if (await saveUser(Object.assign({}, u, { password: pw }), 'New password made ✔')) showCredentials(u, pw);
+      break;
+    }
+    case 'user-renew': {
+      const u = _users.find(x => x.username === el.dataset.u);
+      const m = prompt(`Renew access for ${u.name}.\nCurrent: ${u.expires ? 'until ' + u.expires : 'no end date'}.\n\nHow many months from today? (1–${MAX_MONTHS})`, String(MAX_MONTHS));
+      if (m === null) return;
+      const months = Number(m);
+      if (!(months >= 1 && months <= MAX_MONTHS)) { toast(`Enter a number from 1 to ${MAX_MONTHS}`); return; }
+      const r = await saveUser(Object.assign({}, u, { months, active: true }), '');
+      if (r) toast(`${u.name}: access until ${niceDate(r.expires)} ✔`, 4000);
+      break;
+    }
+    case 'user-edit': {
+      const u = _users.find(x => x.username === el.dataset.u);
+      const box = $('#userFormBox');
+      box.innerHTML = '<summary><b>✏️ Edit login</b></summary>' + userFormHtml(u);
+      box.open = true;
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    }
+    case 'user-form-cancel': resetUserForm(); break;
+    case 'cred-copy': {
+      const text = $('#credBox').dataset.text;
+      try { await navigator.clipboard.writeText(text); toast('Copied ✔ — paste it in WhatsApp, SMS or e-mail'); }
+      catch (_) { prompt('Copy this:', text); }
+      break;
+    }
+    case 'cred-share': shareText('SNU Greenhouse Records login', $('#credBox').dataset.text, ''); break;
+    case 'cred-close': $('#credBox').innerHTML = ''; break;
+    case 'user-role': {
+      const u = _users.find(x => x.username === el.dataset.u);
+      const role = u.role === 'supervisor' ? 'intern' : 'supervisor';
+      if (!confirm(`Make ${u.name} a ${role}?${role === 'supervisor' ? ' Supervisors can plan tasks, see reports and download all data (but cannot manage logins).' : ''}`)) return;
+      await saveUser(Object.assign({}, u, { role }), `${u.name} is now a ${role}`);
+      break;
+    }
+    case 'user-toggle': {
+      const u = _users.find(x => x.username === el.dataset.u);
+      if (u.active && !confirm(`Block ${u.name}? Their login stops working and the team records are removed from their phone at its next sync. Their past records stay in the Sheet.`)) return;
+      await saveUser(Object.assign({}, u, { active: !u.active }), u.active ? `${u.name} is blocked` : `${u.name} can log in again`);
+      break;
+    }
+    case 'share-app': shareText('SNU Greenhouse Records', 'Open the SNU Greenhouse farm records app:', appUrl()); break;
+    case 'share-setup': {
+      const cfg = btoa(unescape(encodeURIComponent(JSON.stringify({ u: S.settings.syncUrl }))));
+      shareText('SNU Greenhouse Records — setup', 'Open this link on your phone, then log in with the username and password I give you:', appUrl() + '#setup=' + cfg);
+      break;
+    }
+    case 'backup': {
+      if (!isSup()) return;
+      const all = await DB.everything();
+      download(`snu-greenhouse-backup-${today()}.json`, JSON.stringify({ app: 'snu-farm-records', version: APP_VERSION, exported: new Date().toISOString(), items: all }, null, 1), 'application/json');
+      break;
+    }
+    case 'wipe': {
+      const pending = S.items.filter(i => i.synced === 0).length;
+      if (!confirm((pending ? `⚠ ${pending} record(s) are NOT synced yet and will be lost.\n\n` : '') + 'Delete ALL records, tasks and settings from this phone? This cannot be undone.')) return;
+      await DB.clearAll();
+      localStorage.clear();
+      location.hash = '#/today';
+      location.reload();
+      break;
+    }
+  }
+});
+
+document.addEventListener('input', e => {
+  if (e.target.matches('[data-action="search"]')) {
+    S.recFilter.q = e.target.value;
+    clearTimeout(e.target._t);
+    const pos = e.target.selectionStart;
+    e.target._t = setTimeout(() => { route(); const s = $('[data-action="search"]'); if (s) { s.focus(); s.setSelectionRange(pos, pos); } }, 350);
+    return;
+  }
+  if (e.target.closest('form[data-form="record"]')) refreshComputed();
+  // New login: make the username from the name and student ID as they are typed.
+  const uf = e.target.closest('form[data-form="adduser"][data-mode="new"]');
+  if (uf && e.target.matches('[data-gen]')) uf.elements.username.value = makeUsername(uf.elements.name.value, uf.elements.studentId.value);
+});
+
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.matches('[data-action="sched-pick"]')) { S.schedDay = t.value || today(); route(); return; }
+  if (t.name === 'repeat' && t.form && t.form.dataset.form === 'task') { syncRepeatFields(t.form); return; }
+  if (t.form && t.form.dataset.form === 'record' && F) {
+    if (t.name === 'stage') F.autoStage = false;   // picked by hand: stop following the greenhouse
+    if ((t.name === '__gh' || t.name === '__date') && F.autoStage && t.form.elements.stage) {
+      t.form.elements.stage.value = autoStage(t.form.elements.__gh.value, t.form.elements.__date.value);
+      refreshComputed();
+    }
+  }
+  if (t.matches('[data-avatar]')) {
+    const file = t.files[0];
+    if (!file) return;
+    const url = await resizeAvatar(file);
+    const f = t.closest('form');
+    f.elements.photo.value = url;
+    $('[data-avatar-prev]', f).outerHTML = avatarHtml('', url, 'big" data-avatar-prev="1');
+    toast('Photo ready — press 💾 Save profile');
+    return;
+  }
+  if (t.matches('[data-photo]')) {
+    const file = t.files[0];
+    if (!file) return;
+    const url = await resizeImage(file, 1024, 0.6);
+    const field = t.closest('.field');
+    field.querySelector('input[type=hidden]').value = url;
+    const img = field.querySelector('img');
+    img.src = url; img.hidden = false;
+    return;
+  }
+  if (t.matches('[data-action="restore"]')) {
+    const file = t.files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!data.items) throw new Error('Not a backup file');
+      if (!confirm(`Restore ${data.items.length} items from this backup? Newer versions already on this phone are kept.`)) return;
+      let n = 0;
+      for (const it of data.items) {
+        const cur = await DB.get(it.id);
+        if (!cur || Number(it.updatedAt) > Number(cur.updatedAt)) { it.synced = 0; await DB.put(it); n++; }
+      }
+      await reload();
+      toast(`Restored ${n} items ✔`);
+      scheduleSync();
+    } catch (err) { toast('Restore failed: ' + err.message, 4000); }
+  }
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target;
+  e.preventDefault();
+  switch (form.dataset.form) {
+    case 'record': await submitRecord(form); break;
+    case 'task': await submitTask(form); break;
+    case 'template': await submitTemplate(form); break;
+    case 'login': await submitLogin(form); break;
+    case 'password': await submitPassword(form); break;
+    case 'adduser': await submitAddUser(form); break;
+    case 'config': await submitConfig(form); break;
+    case 'profile': await submitProfile(form); break;
+  }
+});
+
+function resizeImage(file, max, quality) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+/* ---------- setup link (#setup=...) ---------- */
+async function applySetupLink() {
+  const m = location.hash.match(/^#setup=(.+)$/);
+  if (!m) return false;
+  try {
+    const cfg = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+    if (cfg.u && cfg.u !== S.settings.syncUrl) {
+      S.settings.syncUrl = cfg.u;
+      await saveSettings(S.settings);
+      await DB.metaSet('lastPull', 0);
+    }
+    toast(S.settings.token ? 'Already set up ✔' : 'Connected to the team server ✔ Now log in.');
+  } catch (e) { toast('That setup link is not valid'); }
+  history.replaceState(null, '', location.pathname + '#/today');
+  return true;
+}
+
+/* ---------- boot ---------- */
+/* ---------- INSTALL AS AN APP (Android: one tap; iPhone: Add to Home Screen) ---------- */
+const Install = {
+  evt: null,   // Chrome's install prompt, kept until the user taps the button
+  ua: navigator.userAgent,
+  get ios() { return /iphone|ipad|ipod/i.test(this.ua) || (/Macintosh/.test(this.ua) && navigator.maxTouchPoints > 1); },
+  get android() { return /android/i.test(this.ua); },
+  get desktop() { return !this.ios && !this.android; },
+  get edge() { return /Edg\//.test(this.ua); },
+  get firefox() { return /Firefox\//.test(this.ua); },
+  get installed() { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; },
+  // Browsers inside WhatsApp, Facebook, Instagram, Telegram… cannot install apps.
+  get inAppBrowser() { return /FBAN|FBAV|Instagram|Line\/|WhatsApp|Telegram|; wv\)/i.test(this.ua); },
+  get iosNotSafari() { return this.ios && /CriOS|FxiOS|EdgiOS|OPiOS/i.test(this.ua); },
+  get canPrompt() { return !!this.evt; },
+  snoozed() { return Number(localStorage.getItem('installSnooze') || 0) > Date.now(); },
+  snooze() { localStorage.setItem('installSnooze', String(Date.now() + 3 * 86400000)); }
+};
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); Install.evt = e; if (S.settings) refreshInstallUi(); });
+window.addEventListener('appinstalled', () => { Install.evt = null; toast('App installed ✔ — open it from the SNU Records icon on your home screen', 6000); refreshInstallUi(); });
+
+function refreshInstallUi() { $$('[data-install-slot]').forEach(el => { el.outerHTML = installBanner(el.dataset.installSlot); }); }
+/* Small banner for the login and Today screens; empty when installed or snoozed. */
+function installBanner(where) {
+  const slot = `data-install-slot="${where}"`;
+  if (Install.installed || (where === 'today' && Install.snoozed())) return `<div ${slot} hidden></div>`;
+  const what = Install.desktop ? 'on this computer: own window, Start-menu and taskbar icon, works offline.' : 'on your phone: icon on the home screen, full screen, works offline.';
+  return `<div class="alert info row install-banner" ${slot}>${Install.desktop ? '💻' : '📲'} <span><b>Install the app</b> ${what}</span>
+    <span class="spacer"></span><button class="btn small primary" data-action="install">Install</button>
+    ${where === 'today' ? '<button class="btn small" data-action="install-later" aria-label="Remind me later">Later</button>' : ''}</div>`;
+}
+async function doInstall() {
+  if (Install.installed) { toast('The app is already installed ✔'); return; }
+  if (Install.evt) {
+    Install.evt.prompt();
+    const r = await Install.evt.userChoice.catch(() => ({}));
+    Install.evt = null;
+    if (r.outcome !== 'accepted') toast('Not installed. You can install it any time from ⚙️ or the Guide.');
+    refreshInstallUi();
+    return;
+  }
+  location.hash = '#/install';
+}
+const SHARE_ICON = '<svg width="18" height="22" viewBox="0 0 18 22" style="vertical-align:-4px" aria-label="Share"><path d="M9 1v13M4.5 5.5 9 1l4.5 4.5M3 9H1.5v11.5h15V9H15" fill="none" stroke="#1565c0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function renderInstall() {
+  const step = (n, html) => `<li><span class="stepno">${n}</span><div>${html}</div></li>`;
+  const android = `<div class="card" id="i-android"><h2>🤖 Android phone</h2>
+    ${Install.canPrompt ? `<p>Tap the button. The phone asks "Install app?" → tap <b>Install</b>.</p><button class="btn primary block" data-action="install">📲 Install now</button>` : ''}
+    <ol class="steps">
+      ${Install.inAppBrowser ? step('!', 'You opened the link inside WhatsApp/Telegram. Tap <b>⋮</b> (top right) → <b>Open in Chrome</b> first.') : ''}
+      ${step(1, 'Open the link in <b>Chrome</b>.')}
+      ${step(2, 'Tap the <b>⋮</b> menu (top right).')}
+      ${step(3, 'Tap <b>Install app</b> (or <b>Add to Home screen</b>) → <b>Install</b>.')}
+      ${step(4, 'Open <b>SNU Records</b> from the home screen or app list, and log in.')}
+    </ol></div>`;
+  const iphone = `<div class="card" id="i-iphone"><h2>🍎 iPhone / iPad</h2>
+    <ol class="steps">
+      ${Install.iosNotSafari || Install.inAppBrowser ? step('!', 'Open the link in <b>Safari</b> first (copy the link and paste it in Safari). Other browsers on iPhone may not offer this.') : ''}
+      ${step(1, 'Open the link in <b>Safari</b>.')}
+      ${step(2, `Tap the <b>Share</b> button ${SHARE_ICON} (bottom of the screen, or top on iPad).`)}
+      ${step(3, 'Scroll down and tap <b>Add to Home Screen</b> ➕.')}
+      ${step(4, 'Tap <b>Add</b> (top right).')}
+      ${step(5, 'Open <b>SNU Records</b> from the home screen and <b>log in there</b> (the icon app is separate from Safari). Always use the icon from now on: reminders work only there (iOS 16.4 or newer).')}
+    </ol>
+    <p class="hint">Install <b>before</b> you start recording: records saved in Safari stay in Safari until they are sent.</p></div>`;
+  const INSTALL_ICON = '<svg width="20" height="18" viewBox="0 0 20 18" style="vertical-align:-3px" aria-label="Install icon"><rect x="1" y="1" width="18" height="12" rx="1.5" fill="none" stroke="#333" stroke-width="1.6"/><path d="M6 17h8M10 4v6M7.5 7.5 10 10l2.5-2.5" fill="none" stroke="#333" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const pc = `<div class="card" id="i-pc"><h2>💻 Windows PC / laptop</h2>
+    ${Install.canPrompt ? `<p>Click the button, then <b>Install</b>.</p><button class="btn primary block" data-action="install">💻 Install on this PC</button>` : ''}
+    ${Install.firefox ? '<div class="alert warn">Firefox cannot install apps. Open the link in <b>Chrome</b> or <b>Microsoft Edge</b>.</div>' : ''}
+    <p><b>Google Chrome</b></p><ol class="steps">
+      ${step(1, `Click the install icon ${INSTALL_ICON} at the right end of the address bar,`)}
+      ${step(2, 'or open the <b>⋮</b> menu → <b>Cast, save and share</b> → <b>Install page as app…</b>')}
+      ${step(3, 'Click <b>Install</b>.')}
+    </ol>
+    <p><b>Microsoft Edge</b></p><ol class="steps">
+      ${step(1, `Click the app icon ${INSTALL_ICON} in the address bar,`)}
+      ${step(2, 'or open the <b>⋯</b> menu → <b>Apps</b> → <b>Install this site as an app</b>.')}
+      ${step(3, 'Click <b>Install</b>.')}
+    </ol>
+    <p class="hint">The app gets its own window, a Start-menu entry and a desktop/taskbar icon (right-click it → <b>Pin to taskbar</b>). It works offline like on the phone. You stay logged in.</p></div>`;
+  const order = Install.desktop ? pc + android + iphone : Install.ios ? iphone + android + pc : android + iphone + pc;
+  return `<h1>📲 Install the app</h1>
+    ${Install.installed ? '<div class="alert ok">✔ You are using the installed app.</div>' : '<p class="muted">Free, no app store needed. Takes 30 seconds. Updates come by themselves.</p>'}
+    ${order}
+    <div class="card"><h3>After installing</h3><ul>
+      <li>Turn on reminders: <b>📅 Tasks → 🔔 Turn on reminders</b>.</li>
+      <li>The app works without internet; records are sent when you are online.</li>
+      <li>Do not delete the app while records are waiting to be sent (top bar).</li></ul></div>
+    <p style="text-align:center"><a class="btn" href="#/today">Back</a></p>`;
+}
+
+async function boot() {
+  S.settings = await getSettings();
+  await applySetupLink();
+  await reload();
+  if ('serviceWorker' in navigator) {
+    // A new version took over: reload once so it shows now (not only at the next opening),
+    // unless the user is filling in a form.
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || S._reloading) return;
+      const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('form');
+      if (typing) { toast('A new version of the app is ready — it opens next time.', 5000); return; }
+      S._reloading = true;
+      location.reload();
+    });
+    try {
+      S.reg = await navigator.serviceWorker.register('sw.js');
+      navigator.serviceWorker.addEventListener('message', ev => { if (ev.data === 'synced') reload().then(route); });
+    } catch (e) { console.warn('Service worker not registered', e); }
+  }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  window.addEventListener('hashchange', route);
+  window.addEventListener('online', () => { updateSyncPill(); doSync(false); });
+  window.addEventListener('offline', updateSyncPill);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); scheduleSync(300); } });
+  route();
+  doSync(false);
+  setInterval(checkReminders, 30000);
+  setInterval(() => doSync(false), 3 * 60 * 1000);
+  checkReminders();
+}
+boot();
