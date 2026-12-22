@@ -1,0 +1,21 @@
+{
+  "name": "SNU Greenhouse Farm Records",
+  "short_name": "SNU Records",
+  "description": "Offline farm record book for the SNU greenhouses: sowing to harvest, GAP spray register, irrigation, tasks and reminders.",
+  "start_url": "./#/today",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f6f1",
+  "theme_color": "#1b5e20",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Record irrigation", "url": "./#/new/irrigation" },
+    { "name": "Record harvest", "url": "./#/new/harvest" },
+    { "name": "Today's tasks", "url": "./#/today" }
+  ]
+}
