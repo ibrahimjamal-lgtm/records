@@ -15,6 +15,9 @@
   <meta name="apple-mobile-web-app-title" content="SNU Records">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="styles.css">
+  <script>/* day / night mode before the page is drawn (no white flash) */
+    (function () { var p = localStorage.getItem('theme') || 'auto';
+      document.documentElement.dataset.theme = p === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : p; })();</script>
 </head>
 <body>
   <header class="topbar">
@@ -27,6 +30,7 @@
       <span><b>SNU Greenhouse</b><small>Farm Records</small></span>
     </a>
     <button id="syncPill" class="pill" data-action="sync-now" title="Sync now">…</button>
+    <button id="themeBtn" class="iconbtn themebtn" data-action="theme-toggle" aria-label="Day / night mode" title="Night mode">🌙</button>
     <a href="#/settings" class="iconbtn" aria-label="Settings">⚙️</a>
   </header>
 
@@ -43,6 +47,7 @@
   <div id="toast" role="status" aria-live="polite"></div>
 
   <script src="js/config.js"></script>
+  <script src="js/resources.js"></script>
   <script src="js/schema.js"></script>
   <script src="js/db.js"></script>
   <script src="js/tasks.js"></script>
