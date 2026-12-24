@@ -6,6 +6,8 @@ const PRODUCTS_FERT = ['15-30-15 (NPK)', 'NPK Liquid', 'DAP', 'Potassium', 'Calc
 const PRODUCTS_SPRAY = ['Sato plus', 'Akaris', 'Profile', 'Malathion', 'Farmcare', 'Action Top', 'Velum', 'Alfas', 'Neem / botanical', 'Other'];
 // SNU crop stages (days after sowing): 0–9, 10–29, 30–44, 45+ — same names as CROP_STAGES in app.js.
 const STAGES = ['Sowing & germination', 'Vegetative', 'Flowering', 'Flowering & fruiting', 'End of season'];
+// Sections of the 📷 Photo report (other records' photos use their form's name as the section).
+const PHOTO_SECTIONS = ['Crop growth', 'Plant health / pests', 'Irrigation / drip', 'Fertigation', 'Spraying', 'Harvest', 'Greenhouse / repairs', 'Hygiene / GAP', 'Visitors / training', 'Other'];
 const EXPENSE_CATS = ['Labour / wages', 'Transport', 'Repairs & maintenance', 'Water', 'Electricity / fuel', 'Packaging', 'Market fees', 'Rent', 'Other'];
 /* Budget lines: what the supervisor plans, and which input / expense categories count against each line. */
 const BUDGET_LINES = [
@@ -283,6 +285,17 @@ const RECORD_TYPES = [
     summary: r => `${r.status === 'Fixed' ? '✔ Fixed' : '● Open'} · ${r.area || ''} — ${(r.problem || '').slice(0, 50)}`
   },
   {
+    key: 'photo', label: 'Photo report', icon: '📷', color: '#283593', shared: true,
+    help: 'A photo with a short note: crop progress, a pest or disease, a repair, a visit. Everyone can add notes to it later (📷 Photo report page).',
+    fields: [
+      { k: 'photo', l: 'Photo', t: 'photo', req: true },
+      { k: 'section', l: 'Section', t: 'select', o: PHOTO_SECTIONS, req: true },
+      { k: 'stage', l: 'Crop stage', t: 'select', o: STAGES, def: 'auto' },
+      { k: 'note', l: 'Note — what does the photo show?', t: 'textarea', req: true, ph: 'e.g. first female flowers on row 3; whitefly under the leaves near the door' }
+    ],
+    summary: r => `${r.section || ''} — ${(r.note || '').slice(0, 60)}`
+  },
+  {
     key: 'attendance', label: 'Intern / Staff log', icon: '🧑‍🌾', color: '#3949ab',
     help: 'Who worked, when, and what was completed.',
     fields: [
@@ -316,6 +329,16 @@ const RECORD_TYPES = [
       { k: 'title', l: 'Title', t: 'text', req: true },
       { k: 'text', l: 'Note', t: 'textarea' },
       { k: 'photo', l: 'Photo', t: 'photo' }
+    ],
+    summary: r => r.title || ''
+  },
+  {
+    key: 'topic', label: 'Reading topic', icon: '📚', color: '#4e342e', shared: true, supOnly: true,
+    help: 'A short text for the team\'s 📚 Reading corner: a guideline, a manual summary, a lesson learned.',
+    fields: [
+      { k: 'title', l: 'Title', t: 'text', req: true },
+      { k: 'text', l: 'Text', t: 'textarea', req: true, ph: 'Short points are easiest to read on a phone.' },
+      { k: 'source', l: 'Source / link', t: 'text', ph: 'e.g. FAO manual, page 12, or a web link' }
     ],
     summary: r => r.title || ''
   }

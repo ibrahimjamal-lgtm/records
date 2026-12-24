@@ -1,7 +1,7 @@
 ﻿/* SNU Greenhouse Farm Records — user interface.
    Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 // Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
 const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
 const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
@@ -59,6 +59,7 @@ function avatarHtml(name, photo, cls = '') {
 function agoText(ms) {
   if (!ms) return 'never';
   const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return 'just now';
   if (m < 60) return m + ' min ago';
   const h = Math.round(m / 60);
   if (h < 24) return h + ' hour' + (h > 1 ? 's' : '') + ' ago';
@@ -153,7 +154,7 @@ const isAuto = r => !!(TYPE_BY_KEY[r.type] || {}).auto;   // e.g. automatic weat
 const canEdit = r => !isAuto(r) && (isSup() || (r.owner ? r.owner === S.settings.username : r.by === S.settings.user));
 const supOnly = what => `<div class="card"><h2>🔒 Supervisor only</h2><p class="muted">${esc(what)} is done by the supervisor. Ask your supervisor if something needs changing.</p><a class="btn" href="#/today">Back to Today</a></div>`;
 
-async function reload() { S.items = await DB.everything(); S.team = await DB.metaGet('team', []); updateSyncPill(); }
+async function reload() { S.items = await DB.everything(); S.team = await DB.metaGet('team', []); S.secLast = await DB.metaGet('secLast', 0); updateSyncPill(); updateGearBadge(); }
 
 async function saveItem(item) {
   item.updatedAt = Date.now();
@@ -235,8 +236,9 @@ function route() {
   else { last.href = '#/help'; last.dataset.nav = 'help'; last.innerHTML = '<span>❓</span>Guide'; }
   $('.bottomnav').style.display = S.settings.token ? '' : 'none';
   $$('.bottomnav a').forEach(a => a.classList.toggle('active', a.dataset.nav === parts[0] || (parts[0] === 'budget' && a.dataset.nav === 'reports') || (parts[0] === '' && a.dataset.nav === 'today')));
+  updateGearBadge();
   const view = $('#view');
-  if (!S.settings.token && parts[0] !== 'help' && parts[0] !== 'install') { view.innerHTML = renderLogin(); window.scrollTo(0, 0); return; }
+  if (!S.settings.token && !['help', 'install', 'forgot', 'learn', 'pests'].includes(parts[0])) { view.innerHTML = renderLogin(); window.scrollTo(0, 0); return; }
   let html;
   switch (parts[0]) {
     case 'records': html = renderRecords(); break;
@@ -256,12 +258,16 @@ function route() {
     case 'settings': html = isSup() ? renderAdmin() : renderAccount(); break;
     case 'help': html = renderHelp(); break;
     case 'install': html = renderInstall(); break;
+    case 'forgot': html = renderForgot(params.k); break;
+    case 'photos': html = renderPhotos(); break;
+    case 'pests': html = renderPests(); break;
+    case 'learn': html = renderLearn(parts[1]); break;
     default: html = renderToday();
   }
   view.innerHTML = html;
   if (parts[0] === 'new' && parts[1] || parts[0] === 'edit') afterFormRender();
   if (parts[0] === 'task' && $('form[data-form="task"]')) syncRepeatFields($('form[data-form="task"]'));
-  if (parts[0] === 'settings' && isMain()) loadUsers();
+  if (parts[0] === 'settings' && isMain()) { loadUsers(); loadSecurity(); loadAiStatus(); }
   if (parts[0] === 'team') loadTeam();
   if ($('#wxBox')) fillWeather();
   loadPhotos();
@@ -283,7 +289,7 @@ function renderLogin() {
     <div class="field"><label class="req" for="l_user">Username</label><input id="l_user" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
     <div class="field"><label class="req" for="l_pw">Password</label><input id="l_pw" name="password" type="password" autocomplete="current-password" required></div>
     <button class="btn primary block" type="submit">Log in</button>
-    <p style="text-align:center;margin:.6rem 0 0"><button type="button" class="btn small" data-action="forgot-pw">Forgot password?</button></p>
+    <p style="text-align:center;margin:.6rem 0 0"><a class="btn small" href="#/forgot?k=password">Forgot password?</a> <a class="btn small" href="#/forgot?k=username">Forgot username?</a></p>
     ${hasUrl ? '' : `<div class="alert warn" style="margin-top:.6rem">This copy of the app is not connected to the team server yet. Contact the main supervisor.</div>`}
   </form>
   <p style="text-align:center"><a href="#/help">❓ How to use the app</a></p>
@@ -354,6 +360,116 @@ async function logout() {
   location.reload();
 }
 
+/* ---------- forgot username / password ---------- */
+function renderForgot(kind) {
+  const pw = kind !== 'username';
+  return `
+  <h1>${pw ? 'Forgot password?' : 'Forgot username?'}</h1>
+  ${pw ? `
+  <div class="card">
+    <p><b>Interns and other supervisors:</b> only the main supervisor gives new passwords. Type your username below — the main supervisor is told at once and will send you a new password (WhatsApp or e-mail).</p>
+    <p><b>Main supervisor:</b> type your username (your e-mail). A <b>6-digit code</b> is sent to that e-mail; use it below under "I have a code".</p>
+    <form data-form="forgot" data-kind="password">
+      <div class="field"><label class="req" for="fg_who">Username</label><input id="fg_who" name="who" type="text" autocapitalize="none" spellcheck="false" autocomplete="username" required></div>
+      <button class="btn primary" type="submit">Send</button>
+    </form>
+    <div id="fgMsg"></div>
+  </div>
+  <details class="card" id="codeBox"><summary><b>🔑 I have a code (main supervisor)</b></summary>
+    <form data-form="resetcode" style="margin-top:.6rem">
+      <div class="field"><label class="req" for="rc_user">Username (e-mail)</label><input id="rc_user" name="username" type="text" autocapitalize="none" spellcheck="false" autocomplete="username" required></div>
+      <div class="field"><label class="req" for="rc_code">6-digit code from the e-mail</label><input id="rc_code" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>
+      <div class="field"><label class="req" for="rc_pw">New password (at least 8 characters)</label><input id="rc_pw" name="newPassword" type="password" autocomplete="new-password" required></div>
+      <div class="field"><label class="req" for="rc_pw2">New password again</label><input id="rc_pw2" name="newPassword2" type="password" autocomplete="new-password" required></div>
+      <button class="btn primary" type="submit">Save new password</button>
+    </form></details>` : `
+  <div class="card">
+    <p><b>Usernames look like this:</b> first name + dot + the last digits of your student ID, for example <b>asad.948</b>. The main supervisor's username is their <b>e-mail address</b>. The username is also in the WhatsApp message you got with your login.</p>
+    <p>Still not sure? Type your <b>student ID, phone number or e-mail</b>. If an e-mail is saved for your login, the username is sent there, and the main supervisor is told.</p>
+    <form data-form="forgot" data-kind="username">
+      <div class="field"><label class="req" for="fg_who">Student ID, phone or e-mail</label><input id="fg_who" name="who" type="text" autocapitalize="none" spellcheck="false" required></div>
+      <button class="btn primary" type="submit">Send</button>
+    </form>
+    <div id="fgMsg"></div>
+  </div>`}
+  <p class="muted">For your safety the answer is always the same, whether the login exists or not. After ${TRIES_INFO}.</p>
+  <p><a href="#/today">← Back to log in</a></p>
+  ${contactHtml(true)}`;
+}
+const TRIES_INFO = '5 wrong passwords the login waits 5 minutes; after 5 such waits in a row it is blocked until the main supervisor unblocks it';
+async function submitForgot(form) {
+  const who = form.elements.who.value.trim();
+  if (!who) return;
+  if (!S.settings.syncUrl) { toast('This app is not connected to the team server yet.'); return; }
+  if (!navigator.onLine) { toast('You need internet for this.'); return; }
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  try {
+    const r = await Sync.post(S.settings.syncUrl, { action: 'forgot', kind: form.dataset.kind, who });
+    $('#fgMsg').innerHTML = `<div class="alert ok" style="margin-top:.6rem">✔ ${esc(r.message)}</div>`;
+    if (form.dataset.kind === 'password' && who.includes('@')) { const box = $('#codeBox'); if (box) { box.open = true; $('#rc_user').value = who; } }
+  } catch (e) { toast(/fetch|network|load failed/i.test(e.message) ? 'Cannot reach the server. Check the internet.' : e.message, 5000); }
+  finally { btn.disabled = false; }
+}
+async function submitResetCode(form) {
+  const el = form.elements;
+  if (el.newPassword.value !== el.newPassword2.value) { toast('The two new passwords are not the same.'); return; }
+  if (el.newPassword.value.length < 8) { toast('New password: at least 8 characters.'); return; }
+  try {
+    await Sync.post(S.settings.syncUrl, { action: 'resetWithCode', username: el.username.value.trim().toLowerCase(), code: el.code.value.trim(), newPassword: el.newPassword.value });
+    toast('New password saved ✔ — log in with it now.', 5000);
+    localStorage.setItem('loginRole', 'supervisor');
+    location.hash = '#/today';
+  } catch (e) { toast(/fetch|network|load failed/i.test(e.message) ? 'Cannot reach the server. Check the internet.' : e.message, 5000); }
+}
+
+/* ---------- security log & AI key (main supervisor) ---------- */
+async function loadSecurity() {
+  const box = $('#secBox');
+  if (!box) return;
+  if (!navigator.onLine) { box.innerHTML = '<p class="muted">Connect to the internet to see the security log.</p>'; return; }
+  try {
+    const r = await Sync.api('security');
+    box.innerHTML = r.log.length ? `<ul class="list seclog">${r.log.slice(0, 40).map(x => `<li class="item"><span class="ico">${secIcon(x.event)}</span>
+      <div class="main"><b>${esc(x.event)}</b><small>${esc(x.name || x.username || '')}${x.username ? ' · ' + esc(x.username) : ''} · ${esc(x.time)}</small>${x.details ? `<small>${esc(x.details)}</small>` : ''}</div></li>`).join('')}</ul>
+      <p class="hint">Newest first. The full list is in the "Security log" tab of the Google Sheet. You also get an e-mail for password changes by interns, requests for a new password, and blocked logins.</p>`
+      : '<p class="muted">Nothing yet. Password changes, wrong-password locks and forgot-password requests will show here.</p>';
+    localStorage.setItem('secSeen', String(Math.max(r.secLast || 0, Date.now())));
+    S.secLast = r.secLast || 0;
+    updateGearBadge();
+  } catch (e) {
+    if (e.code === 'auth' || e.code === 'disabled') return loginLost(e);
+    box.innerHTML = `<p class="muted">Could not load: ${esc(e.message)} ${/Unknown action/.test(e.message) ? '— the Google script needs the latest version (see the update guide).' : ''}</p>`;
+  }
+}
+function secIcon(ev) {
+  return /blocked|locked/i.test(ev) ? '⛔' : /new password|reset/i.test(ev) ? '🔑' : /changed/i.test(ev) ? '🔐' : /username/i.test(ev) ? '👤' : /unblocked/i.test(ev) ? '✅' : '🛡️';
+}
+function updateGearBadge() {
+  const gear = $('.topbar a[href="#/settings"]');
+  if (!gear) return;
+  const on = isMain() && Number(S.secLast || 0) > Number(localStorage.getItem('secSeen') || 0);
+  gear.classList.toggle('badge', on);
+  gear.title = on ? 'New security events — open ⚙️' : 'Settings';
+}
+async function loadAiStatus() {
+  const box = $('#aiBox');
+  if (!box) return;
+  if (!navigator.onLine) { box.innerHTML = '<p class="muted">Connect to the internet to set up the AI helper.</p>'; return; }
+  try {
+    const r = await Sync.api('aiStatus');
+    box.innerHTML = r.set ? `<p>✔ <b>The AI helper is on</b>${r.model ? ' (' + esc(r.model) + ')' : ''}. Used today: ${r.usedToday} of ${r.perDay}.</p>
+      <div class="actions"><button class="btn small danger" data-action="ai-key-remove">Remove the key</button></div>`
+      : `<p class="muted">Not set up yet.</p>`;
+  } catch (e) { box.innerHTML = `<p class="muted">Could not check: ${esc(e.message)}</p>`; }
+}
+async function submitAiKey(form) {
+  const key = form.elements.key.value.trim();
+  if (!key) return;
+  try { await Sync.api('aiKey', { key }); form.reset(); toast('AI helper key saved ✔'); loadAiStatus(); }
+  catch (e) { toast(e.message, 6000); }
+}
+
 /* ---------- private photos (fetched from the server after login) ---------- */
 const _photoCache = {};
 async function loadPhotos() {
@@ -422,6 +538,8 @@ function renderToday() {
   ${missed.length ? `<h2>Not done yesterday <small>${missed.length}</small></h2><ul class="list">${missed.map(t => taskRow(t, yday)).join('')}</ul>` : ''}
   <h2>Quick record</h2>
   ${tilesHtml()}
+  <h2>Tools</h2>
+  <div class="tools"><a class="tool" href="#/photos"><span>📷</span><b>Photo report</b></a><a class="tool" href="#/pests"><span>🐛</span><b>Pest & disease helper</b></a><a class="tool" href="#/learn"><span>📚</span><b>Reading corner</b></a></div>
   <h2>Recorded today <small>${todayRecs.length}</small></h2>
   ${todayRecs.length ? `<ul class="list">${todayRecs.sort((a, b) => b.createdAt - a.createdAt).map(recordRow).join('')}</ul>` : '<p class="muted">Nothing recorded yet today.</p>'}`;
 }
@@ -622,6 +740,9 @@ function renderForm(typeKey, editId, params) {
       const cat = task && TASK_CAT_BY_KEY[task.data.cat];
       data = Object.assign({}, cat && cat.prefill, task && task.data.prefill);
     }
+    if (params.prefill) {   // from the pest helper or the AI answer (photo too large for the address)
+      try { Object.assign(data, JSON.parse(sessionStorage.getItem('formPrefill') || '{}')); } catch (e) { /* ignore */ }
+    }
     if (params.copy) {
       const src = S.items.find(i => i.id === params.copy);
       if (src) data = JSON.parse(JSON.stringify(src.data));
@@ -677,7 +798,7 @@ function fieldHtml(f, data) {
       return wrap(`<div class="chips" data-chips="${f.k}" data-multi="${f.t === 'chips' ? 1 : 0}">${f.o.map(o => `<button type="button" class="chip ${sel.includes(o) ? 'on' : ''}" data-val="${esc(o)}">${esc(o)}</button>`).join('')}</div>`, false);
     }
     case 'yesno': return wrap(`<div class="chips" data-chips="${f.k}" data-multi="0">${['Yes', 'No'].map(o => `<button type="button" class="chip ${v === o ? 'on' : ''}" data-val="${o}">${o}</button>`).join('')}</div>`, false);
-    case 'photo': return wrap(`<input id="${id}" type="file" accept="image/*" capture="environment" data-photo="${f.k}">
+    case 'photo': return wrap(`<input id="${id}" type="file" accept="image/*" data-photo="${f.k}">
       <input type="hidden" name="${f.k}" value="${esc(v || '')}">
       ${v ? photoTag(v) : '<img class="photo-prev" alt="" hidden>'}`);
     case 'computed': return wrap(`<div class="computed" data-computed="${f.calc}">–</div>`, false);
@@ -899,7 +1020,9 @@ function renderView(id) {
     <dt>Recorded by</dt><dd>${esc(r.by)}</dd>
     ${r.editedBy ? `<dt>Changed by</dt><dd>${esc(r.editedBy)}</dd>` : ''}
     <dt>Saved</dt><dd>${esc(new Date(r.updatedAt).toLocaleString())}</dd>
-    <dt>Sync</dt><dd>${r.synced === 0 ? '🟠 Waiting to sync' : '🟢 In Google Sheet'}</dd></dl></div>
+    <dt>Sync</dt><dd>${r.synced === 0 ? '🟠 Waiting to sync' : '🟢 In Google Sheet'}</dd></dl>
+    ${r.data && r.data.photo ? `<div class="pc-notes-box"><b>💬 Notes on this photo</b>${photoNotes(r.id).length ? `<ul class="pc-notes">${photoNotes(r.id).map(n => `<li><b>${esc(n.by || '')}</b> <small>${esc(niceDate(n.date))}</small>: ${esc(n.data.text)}</li>`).join('')}</ul>` : ' <small class="muted">none yet</small>'}
+      <div class="actions"><button class="btn small" data-action="add-pnote" data-id="${esc(r.id)}">💬 Add a note</button><a class="btn small" href="#/photos">📷 Photo report</a></div></div>` : ''}</div>
   <div class="actions">
     ${canEdit(r) ? `<a class="btn primary" href="#/edit/${encodeURIComponent(r.id)}">✏️ Edit</a>` : ''}
     ${isAuto(r) ? '' : `<a class="btn" href="#/new/${r.type}?copy=${encodeURIComponent(r.id)}">⧉ Same again</a>`}
@@ -907,6 +1030,129 @@ function renderView(id) {
   </div>
   ${isAuto(r) ? '<p class="muted">Saved automatically. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (model data for the farm area, not measured at the farm).</p>'
     : canEdit(r) ? '' : `<p class="muted">Only ${esc(r.by)} or the supervisor can change this record.</p>`}`;
+}
+
+/* ---------- PHOTO REPORT ---------- */
+// Every record with a photo (📷 Photo report records and the photos in Plant health, Problem and Note),
+// with its section, who added it, its note and the notes others added later (kind 'pnote').
+const photoNotes = recId => S.items.filter(i => i.kind === 'pnote' && !i.deleted && i.data && i.data.recordId === recId).sort((a, b) => a.createdAt - b.createdAt);
+function photoSection(r) { return r.type === 'photo' ? (r.data.section || 'Other') : (TYPE_BY_KEY[r.type] || {}).label || r.type; }
+function photoNote(r) {
+  const d = r.data || {};
+  if (r.type === 'photo') return d.note || '';
+  if (r.type === 'health') return [(d.issues || []).join(', '), d.issueOther, d.action].filter(Boolean).join(' — ');
+  if (r.type === 'issue') return [d.area, d.problem, d.fix].filter(Boolean).join(' — ');
+  if (r.type === 'note') return [d.title, d.text].filter(Boolean).join(' — ');
+  try { return TYPE_BY_KEY[r.type].summary(d); } catch (e) { return ''; }
+}
+function photoRecords() {
+  const f = S.photoFilter || (S.photoFilter = { sec: 'all', days: '30' });
+  const from = f.days === 'all' ? '' : addDays(today(), -Number(f.days));
+  return records().filter(r => r.data && r.data.photo && !r.deleted && ghMatch(r.gh, S.recFilter.gh) && (!from || r.date >= from) && (f.sec === 'all' || photoSection(r) === f.sec))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+}
+function renderPhotos() {
+  const f = S.photoFilter || (S.photoFilter = { sec: 'all', days: '30' });
+  const all = records().filter(r => r.data && r.data.photo);
+  const secs = [...new Set(all.map(photoSection))].sort();
+  const list = photoRecords();
+  const chip = (act, key, val, label, on) => `<button class="chip ${on ? 'on' : ''}" data-action="${act}" data-${key}="${esc(val)}">${esc(label)}</button>`;
+  return `
+  <div class="row noprint"><h1 style="margin-right:auto">📷 Photo report <small>${list.length}</small></h1>
+    <a class="btn small primary" href="#/new/photo">＋ Add photo</a></div>
+  <div class="printonly"><h1>SNU Greenhouse — photo report</h1><p>${esc(S.recFilter.gh === 'all' ? 'All greenhouses' : S.recFilter.gh)} · ${f.days === 'all' ? 'all dates' : 'last ' + f.days + ' days'} · printed ${esc(niceDate(today()))}</p></div>
+  ${ghFilter(S.recFilter.gh, 'photos')}
+  <div class="filters noprint">${[['7', '7 days'], ['30', '30 days'], ['120', '120 days'], ['all', 'All time']].map(([v, l]) => chip('ph-days', 'v', v, l, f.days === v)).join('')}</div>
+  <div class="filters noprint">${chip('ph-sec', 'v', 'all', 'All sections', f.sec === 'all')}${secs.map(x => chip('ph-sec', 'v', x, x, f.sec === x)).join('')}</div>
+  ${isSup() ? `<div class="actions noprint"><button class="btn small" data-action="print">🖨 Print / PDF</button><button class="btn small" data-action="export-photos">⬇ Excel (CSV)</button></div>
+    <p class="hint noprint">For the PDF, wait until all photos have loaded (internet needed), then Print → Save as PDF.</p>` : ''}
+  ${list.length ? `<div class="photogrid">${list.slice(0, 120).map(r => {
+    const notes = photoNotes(r.id);
+    return `<article class="card photocard">
+      <a href="#/view/${encodeURIComponent(r.id)}">${photoTag(r.data.photo)}</a>
+      <div class="pc-head"><b>${esc(photoSection(r))}</b><small>${esc(niceDate(r.date))} · ${esc(r.gh === 'All' ? 'Both greenhouses' : r.gh)} · 📷 ${esc(r.by || '')}</small></div>
+      ${photoNote(r) ? `<p class="pc-note">${esc(photoNote(r))}</p>` : ''}
+      ${notes.length ? `<ul class="pc-notes">${notes.map(n => `<li><b>${esc(n.by || '')}</b> <small>${esc(niceDate(n.date))}</small>: ${esc(n.data.text)}
+        ${n.owner === S.settings.username || isSup() ? `<button class="linkbtn noprint" data-action="del-pnote" data-id="${esc(n.id)}" title="Delete this note">✕</button>` : ''}</li>`).join('')}</ul>` : ''}
+      <button class="btn small noprint" data-action="add-pnote" data-id="${esc(r.id)}">💬 Add a note</button>
+    </article>`; }).join('')}</div>
+    ${list.length > 120 ? '<p class="muted">Showing the latest 120 photos. Narrow the dates or sections to see others.</p>' : ''}`
+    : `<div class="card muted">No photos for this choice yet. Add one with <b>＋ Add photo</b>, or add a photo in 🔍 Plant health, 🔧 Problem or 📝 Note.</div>`}`;
+}
+function exportPhotos() {
+  const link = v => String(v).startsWith('drive:') ? 'https://drive.google.com/file/d/' + String(v).slice(6) + '/view' : '(not synced yet)';
+  const rows = [['Date', 'Greenhouse', 'Section', 'Added by', 'Note', 'Later notes', 'Photo link (Google Drive)', 'Record id']].concat(photoRecords().map(r =>
+    [r.date, r.gh, photoSection(r), r.by || '', photoNote(r), photoNotes(r.id).map(n => `${n.by} (${n.date}): ${n.data.text}`).join(' | '), link(r.data.photo), r.id]));
+  download(`snu-photo-report-${today()}.csv`, '\ufeff' + rows.map(row => row.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n'), 'text/csv');
+}
+
+/* ---------- PEST & DISEASE HELPER ---------- */
+function renderPests() {
+  const sel = S.pestSym || 'all';
+  const list = PESTS.filter(p => sel === 'all' || p.sym.includes(sel));
+  const loggedIn = !!S.settings.token;
+  return `
+  <h1>🐛 Pest & disease helper</h1>
+  ${loggedIn ? `<div class="card aicard">
+    <h3>🤖 Ask the AI about a photo <small>(online)</small></h3>
+    <p class="muted">Take a close, sharp photo in daylight (one leaf or fruit, both sides if you can). The AI gives the likely cause and what to check. It can be wrong: always check with the guide below and the supervisor, and never spray because of the AI alone.</p>
+    <form data-form="aiask">
+      <div class="field"><label for="ai_photo">Photo</label><input id="ai_photo" type="file" accept="image/*" data-aiphoto>
+        <input type="hidden" name="image"><img class="photo-prev" id="aiPrev" alt="" hidden></div>
+      <div class="field"><label for="ai_q">What do you see? <small>(optional)</small></label><textarea id="ai_q" name="question" placeholder="e.g. yellow spots on older leaves in Greenhouse B, started 3 days ago"></textarea></div>
+      <button class="btn primary" type="submit">🤖 Ask the AI</button>
+    </form>
+    <div id="aiAnswer"></div>
+  </div>` : ''}
+  <h2>Guide: what do you see?</h2>
+  <div class="filters"><button class="chip ${sel === 'all' ? 'on' : ''}" data-action="pest-sym" data-v="all">All (${PESTS.length})</button>${SYMPTOMS.map(s => `<button class="chip ${sel === s.key ? 'on' : ''}" data-action="pest-sym" data-v="${s.key}">${esc(s.label)}</button>`).join('')}</div>
+  ${list.map(p => `<details class="card help pest" id="p-${p.key}"><summary><b>${p.icon} ${esc(p.name)}</b> <small>${esc(p.kind)}</small></summary><div class="helpbody">
+    <p><b>👀 What you see:</b> ${esc(p.look)}</p>
+    <p><b>❓ Why it happens:</b> ${esc(p.why)}</p>
+    <p><b>🛡️ Prevent:</b> ${esc(p.prevent)}</p>
+    <p><b>✅ What to do:</b> ${esc(p.act)}</p>
+    ${loggedIn ? `<div class="actions"><button class="btn small primary" data-action="pest-record" data-k="${p.key}">📝 Record this (Plant health)</button></div>` : ''}
+  </div></details>`).join('')}
+  <p class="hint">Summaries for training. Sprays: only products approved by the supervisor, at the label dose, with protective clothing, and respecting the PHI. More in <a href="#/learn">📚 Reading corner</a>.</p>`;
+}
+// Tiny, safe formatter for the AI's answer: escapes everything, then **bold**, headings and "- " bullets.
+function aiHtml(text) {
+  return esc(text).split(/\n{2,}/).map(par => {
+    const lines = par.split('\n');
+    if (lines.every(l => /^\s*[-*•]\s+/.test(l))) return '<ul>' + lines.map(l => '<li>' + l.replace(/^\s*[-*•]\s+/, '') + '</li>').join('') + '</ul>';
+    return '<p>' + lines.map(l => /^\s*[-*•]\s+/.test(l) ? '• ' + l.replace(/^\s*[-*•]\s+/, '') : l.replace(/^#+\s*/, '')).join('<br>') + '</p>';
+  }).join('').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+async function submitAiAsk(form) {
+  const image = form.elements.image.value, question = form.elements.question.value.trim();
+  if (!image && !question) { toast('Add a photo or describe what you see.'); return; }
+  if (!navigator.onLine) { toast('The AI needs internet. Use the guide below, or record Plant health with a photo.'); return; }
+  const btn = form.querySelector('button[type=submit]'), box = $('#aiAnswer');
+  btn.disabled = true; btn.textContent = '⏳ Asking…';
+  const gh = S.recFilter.gh !== 'all' ? S.recFilter.gh : (localStorage.getItem('lastGh') || S.settings.greenhouses[0]);
+  try {
+    const r = await Sync.api('ai', { image, question, lang: I18N.lang, context: `cucumber, ${gh}, ${autoStage(gh, today()) || 'stage unknown'}` });
+    S.aiLast = { image, question, answer: r.answer };
+    box.innerHTML = `<div class="alert info aiout" data-notr>${aiHtml(r.answer)}</div>
+      <p class="hint">AI answer (Google Gemini) — a suggestion, not a diagnosis.</p>
+      <div class="actions"><button class="btn small primary" data-action="ai-save">📝 Save as Plant health record</button></div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="alert warn">${esc(/fetch|network|load failed/i.test(e.message) ? 'Cannot reach the server. Check the internet.' : e.message)}</div>`;
+  } finally { btn.disabled = false; btn.textContent = '🤖 Ask the AI'; }
+}
+
+/* ---------- READING CORNER ---------- */
+function renderLearn(key) {
+  const own = records().filter(r => r.type === 'topic').sort((a, b) => b.createdAt - a.createdAt);
+  return `
+  <div class="row"><h1 style="margin-right:auto">📚 Reading corner</h1>${isSup() ? '<a class="btn small primary" href="#/new/topic">＋ Add a topic</a>' : ''}</div>
+  <p class="muted">Short notes about cucumber and greenhouse work, summarised from guidelines and manuals. Read one a day! See also <a href="#/pests">🐛 Pest & disease helper</a> and <a href="#/help?s=fert">🧪 Fertilizer guide</a>.</p>
+  ${own.length ? `<h2>From your supervisor</h2>${own.map(r => `<details class="card help" ${key === r.id ? 'open' : ''}><summary><b>📌 ${esc(r.data.title)}</b> <small>${esc(r.by || '')} · ${esc(niceDate(r.date))}</small></summary>
+    <div class="helpbody"><p style="white-space:pre-line">${esc(r.data.text)}</p>${r.data.source ? `<p class="hint">Source: ${/^https?:\/\//.test(r.data.source) ? `<a href="${esc(r.data.source)}" target="_blank" rel="noopener">${esc(r.data.source)}</a>` : esc(r.data.source)}</p>` : ''}
+    ${canEdit(r) ? `<a class="btn small" href="#/edit/${encodeURIComponent(r.id)}">✏️ Edit</a>` : ''}</div></details>`).join('')}<h2>Topics</h2>` : ''}
+  ${LEARN.map(t => `<details class="card help" id="l-${t.key}" ${key === t.key ? 'open' : ''}><summary><b>${t.icon} ${esc(t.title)}</b></summary>
+    <div class="helpbody" data-notr>${t.body}<p class="hint">Sources: ${esc(t.src)}</p></div></details>`).join('')}
+  <p class="hint">Training summaries in our own words — always follow product labels and the supervisor. Somali versions of these notes can be added by supervisors with ＋ Add a topic.</p>`;
 }
 
 /* ---------- SCHEDULE ---------- */
@@ -1493,7 +1739,7 @@ function teamCard() {
 }
 function renderAccount() {
   return `<h1>My account</h1>${accountCard()}${remindersCard()}${teamCard()}
-  <div class="card"><h3>Help</h3><div class="actions"><a class="btn" href="#/help">❓ How to use the app</a><a class="btn" href="#/help?s=data">🔐 Where is my data?</a></div></div>
+  <div class="card"><h3>Help</h3><div class="actions"><a class="btn" href="#/help">❓ How to use the app</a><a class="btn" href="#/learn">📚 Reading corner</a><a class="btn" href="#/pests">🐛 Pest helper</a><a class="btn" href="#/help?s=data">🔐 Where is my data?</a></div></div>
   ${contactHtml()}
   <div class="card"><h3>This phone</h3><p class="muted">Records waiting to be sent: <b>${S.items.filter(i => i.synced === 0).length}</b>. Keep the app installed until they are sent.</p>
     <div class="actions"><button class="btn" data-action="sync-now">⟳ Sync now</button></div></div>
@@ -1517,6 +1763,28 @@ function renderAdmin() {
       ${userFormHtml()}</details>` : `
     <p class="muted">Logins are managed by the <b>main supervisor</b>. Ask them to add a student, renew access or reset a password.</p>`}
   </div>
+  ${isMain() ? `
+  <div class="card" id="secCard">
+    <h3>🔐 Security & alerts</h3>
+    <p class="muted">Password changes, forgotten usernames and passwords, wrong-password locks and blocks. Rules: ${TRIES_INFO}.</p>
+    <div id="secBox"><p class="muted">Loading…</p></div>
+    <div class="actions"><button class="btn small" data-action="sec-refresh">⟳ Refresh</button></div>
+  </div>
+  <div class="card">
+    <h3>🤖 AI helper (photo pest & disease check)</h3>
+    <p class="muted">Interns can send a plant photo to Google's free AI (Gemini) from 🐛 Pest helper and get a likely cause and what to check. It needs a free key from your Google account — the key stays on the server, never on the phones.</p>
+    <div id="aiBox"><p class="muted">Checking…</p></div>
+    <details><summary><b>Add or change the key</b></summary>
+      <ol class="hint">
+        <li>On a computer, open <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">aistudio.google.com/app/apikey</a> and sign in with the project Google account.</li>
+        <li>Press <b>Create API key</b> and copy it.</li>
+        <li>Paste it below and press Save. The app checks it with Google.</li></ol>
+      <p class="hint">Free use has daily limits; the app also stops at 60 questions a day. On the free tier Google may use what is sent to improve its products — send plant photos only, never photos of people or documents.</p>
+      <form data-form="aikey" class="row wrap" style="gap:.4rem">
+        <input name="key" type="password" autocomplete="off" placeholder="Paste the API key" style="flex:1;min-width:12rem" required>
+        <button class="btn primary" type="submit">💾 Save key</button></form>
+    </details>
+  </div>` : ''}
   <form class="card" data-form="config">
     <h3>🌱 Farm settings <small>(sent to every phone)</small></h3>
     <div class="field"><label for="c_gh">Greenhouses (comma separated)</label><input id="c_gh" name="gh" type="text" value="${esc(s.greenhouses.join(', '))}"></div>
@@ -1558,6 +1826,7 @@ function renderAdmin() {
     <div class="actions">
       <a class="btn" href="#/reports">📊 Reports</a>
       <a class="btn" href="#/budget">💵 Budget</a>
+      <a class="btn" href="#/photos">📷 Photo report</a>
       <button class="btn" data-action="export-csv">⬇ Records (Excel CSV)</button>
       <button class="btn" data-action="backup">⬇ Full backup</button>
       <label class="btn">⬆ Restore backup<input type="file" accept=".json,application/json" data-action="restore" hidden></label>
@@ -1671,9 +1940,12 @@ function renderUsers() {
       <div class="main"><b>${esc(u.name)} ${u.active ? '' : '<span style="color:var(--bad)">· blocked</span>'}${u.username === S.settings.username ? ' <small class="muted">(you)</small>' : ''}</b>
         <small>${esc(u.username)} · ${u.main ? 'main supervisor' : u.leader ? 'intern leader' : u.role}${u.studentId ? ' · ID ' + esc(u.studentId) : ''}</small>
         <small>${[u.phone, u.email].filter(Boolean).map(esc).join(' · ')}</small>
-        <small>${u.main ? '' : accessText(u) + ' · '}${activityHtml(u)}</small></div>
+        <small>${u.main ? '' : accessText(u) + ' · '}${activityHtml(u)}</small>
+        ${u.lockedUntil ? `<small class="bad-t">🔒 Locked after wrong passwords until ${esc(new Date(u.lockedUntil).toLocaleTimeString(I18N.locale, { hour: '2-digit', minute: '2-digit' }))}</small>` : u.lockRounds ? `<small class="warn-t">⚠ ${u.lockRounds} wrong-password wait(s) so far</small>` : ''}
+        ${u.pwRequest ? `<small class="warn-t">🔑 Asked for a new password ${esc(agoText(u.pwRequest))} — press 🔑 New password</small>` : ''}</div>
       <div class="row wrap" style="gap:.3rem">
         ${btn('user-edit', u, '✏️ Edit')}
+        ${u.lockedUntil || u.lockRounds ? btn('user-unlock', u, '🔓 Unlock') : ''}
         ${u.main ? '' : btn('user-renew', u, '🔄 Renew') + btn('user-reset', u, '🔑 New password') +
           (u.role === 'intern' ? btn('user-leader', u, u.leader ? 'Remove leader' : '🎖️ Make leader') : '') +
           btn('user-role', u, 'Make ' + (u.role === 'supervisor' ? 'intern' : 'supervisor')) +
@@ -1851,6 +2123,12 @@ function renderHelp() {
     <li>Example: next Tuesday, Amina, Hodan and Abdi do pruning → pick the date, tap the three names, Session 🌅 Morning, Repeat: Once.</li>
     <li>Daily routine for the whole team (irrigation, climate reading, hygiene) → 👥 Everyone, Repeat: Every day.</li>
     <li>The leader can change or delete only the tasks the leader made. Everyone records their own work as usual.</li></ul>`)}
+  ${sec('login', '🔐 Logins, passwords and safety', `<ul>
+    <li><b>Forgot your username?</b> On the login screen tap <b>Forgot username?</b>. Usernames look like <b>firstname.ID</b> (e.g. asad.948); the main supervisor's is their e-mail. You can also type your student ID, phone or e-mail to get it by e-mail.</li>
+    <li><b>Forgot your password?</b> Tap <b>Forgot password?</b> and type your username: the main supervisor is told and sends you a new one. The main supervisor gets a 6-digit code by e-mail instead.</li>
+    <li><b>Wrong passwords:</b> after 5 wrong tries the login waits 5 minutes. After 5 such waits in a row it is <b>blocked</b> until the main supervisor unblocks it.</li>
+    <li>When you change your password, the main supervisor is told (and you get an e-mail if one is saved for you). If you did not change it, tell the supervisor at once.</li>
+    <li>Never share your password; never use someone else's login.</li></ul>`)}
   ${sec('fert', '🧪 Fertilizer guide for cucumber (note)', (() => {
     const a = Number(S.settings.area) || 240;
     const row = st => { const f = FERT_STAGE[st.key]; return `<tr><td>${st.icon} ${esc(st.label)}<br><small>days ${st.from}${st.to === Infinity ? '+' : '–' + st.to}</small></td>
@@ -1912,7 +2190,10 @@ function renderHelp() {
     <tr><th>Where</th><th>What is there</th><th>Who can see it</th></tr>
     <tr><td>Your phone</td><td>A copy of the team's records and tasks, so the app works offline.</td><td>Anyone using your phone while you are logged in. Logging out removes it from the phone.</td></tr>
     <tr><td>The Google Sheet</td><td>The master copy of every record, task and login (passwords are stored scrambled, never in plain text).</td><td>Only the project's Google account and the people the supervisor shares the Sheet with.</td></tr>
-    <tr><td>Google Drive folder <i>SNU Greenhouse Record Photos</i></td><td>The photos.</td><td>Private. Logged-in app users see them in the app.</td></tr></table>
+    <tr><td>Google Drive folder <i>SNU Greenhouse Record Photos</i></td><td>The photos (📷 Photo report and photos in other forms).</td><td>Private. Logged-in app users see them in the app.</td></tr>
+    <tr><td>Sheet tab <i>Photo notes</i></td><td>Notes added later to photos.</td><td>Same as the records.</td></tr>
+    <tr><td>Sheet tab <i>Security log</i></td><td>Password changes, forgot requests, wrong-password locks, blocks.</td><td>Main supervisor (app ⚙️ and Sheet).</td></tr>
+    <tr><td>Google AI (Gemini), only if switched on</td><td>A photo and question sent from 🐛 Pest helper.</td><td>Sent to Google for the answer; not stored in the app.</td></tr></table>
     <ul style="margin-top:.6rem">
     <li><b>Interns</b> can add records, tick tasks and see the team's records and tasks. They can change only their own records and cannot download data. Each intern can change their own display name and photo.</li>
     <li>The <b>intern leader</b> can also plan tasks and assign them to team members.</li>
@@ -2043,6 +2324,50 @@ document.addEventListener('click', async e => {
     case 'bud-gh': S.budGh = el.dataset.gh; route(); break;
     case 'export-budget': if (isSup()) exportBudget(); break;
     case 'set-lang': I18N.set(el.dataset.l); break;
+    case 'ph-days': S.photoFilter.days = el.dataset.v; route(); break;
+    case 'ph-sec': S.photoFilter.sec = el.dataset.v; route(); break;
+    case 'export-photos': if (isSup()) exportPhotos(); break;
+    case 'add-pnote': {
+      const r = S.items.find(i => i.id === el.dataset.id);
+      if (!r) return;
+      const text = (prompt('Note on this photo (what you see now, what was done, how it changed):') || '').trim();
+      if (!text) return;
+      await saveItem({ id: uid('pn'), kind: 'pnote', type: 'pnote', gh: r.gh, date: today(), data: { recordId: r.id, text: text.slice(0, 1000) } });
+      toast('Note added ✔');
+      route();
+      break;
+    }
+    case 'del-pnote': {
+      const n = S.items.find(i => i.id === el.dataset.id);
+      if (!n || !confirm('Delete this note?')) return;
+      await saveItem(Object.assign({}, n, { deleted: true }));
+      route();
+      break;
+    }
+    case 'pest-sym': S.pestSym = el.dataset.v; route(); break;
+    case 'pest-record': {
+      const p = PEST_BY_KEY[el.dataset.k];
+      sessionStorage.setItem('formPrefill', JSON.stringify({ issues: [p.issue], issueOther: p.name }));
+      location.hash = '#/new/health?prefill=1';
+      break;
+    }
+    case 'ai-save': {
+      if (!S.aiLast) return;
+      sessionStorage.setItem('formPrefill', JSON.stringify({ photo: S.aiLast.image || '', issueOther: (S.aiLast.question || '').slice(0, 200), action: 'AI suggestion (to check): ' + S.aiLast.answer.replace(/\*\*/g, '').slice(0, 1500) }));
+      location.hash = '#/new/health?prefill=1';
+      break;
+    }
+    case 'sec-refresh': loadSecurity(); break;
+    case 'ai-key-remove': {
+      if (!confirm('Remove the AI key? The AI helper stops working until a key is added again.')) return;
+      try { await Sync.api('aiKey', { key: '' }); toast('AI key removed'); loadAiStatus(); } catch (e) { toast(e.message, 5000); }
+      break;
+    }
+    case 'user-unlock': {
+      const u = _users.find(x => x.username === el.dataset.u);
+      await saveUser(Object.assign({}, u, { unlock: true }), `${u.name} can try to log in again`);
+      break;
+    }
     case 'sched-day': S.schedDay = el.dataset.day; route(); break;
     case 'cancel-form': history.length > 1 ? history.back() : (location.hash = '#/today'); break;
     case 'use-estimate': { const f = $('form[data-form="record"]'); f.elements.litres.value = el.dataset.val; break; }
@@ -2232,6 +2557,15 @@ document.addEventListener('change', async e => {
     toast('Photo ready — press 💾 Save profile');
     return;
   }
+  if (t.matches('[data-aiphoto]')) {
+    const file = t.files[0];
+    if (!file) return;
+    const url = await resizeImage(file, 1024, 0.7);
+    const fm = t.closest('form');
+    fm.elements.image.value = url;
+    const img = $('#aiPrev'); img.src = url; img.hidden = false;
+    return;
+  }
   if (t.matches('[data-photo]')) {
     const file = t.files[0];
     if (!file) return;
@@ -2273,6 +2607,10 @@ document.addEventListener('submit', async e => {
     case 'adduser': await submitAddUser(form); break;
     case 'config': await submitConfig(form); break;
     case 'profile': await submitProfile(form); break;
+    case 'forgot': await submitForgot(form); break;
+    case 'resetcode': await submitResetCode(form); break;
+    case 'aikey': await submitAiKey(form); break;
+    case 'aiask': await submitAiAsk(form); break;
   }
 });
 

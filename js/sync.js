@@ -1,4 +1,4 @@
-/* Sync with the Google Sheet (through the Google Apps Script web app in backend/Code.gs).
+﻿/* Sync with the Google Sheet (through the Google Apps Script web app in backend/Code.gs).
    No DOM code here: the service worker also uses this file for background sync. */
 
 const DEFAULT_SETTINGS = {
@@ -126,6 +126,7 @@ const Sync = {
         await saveSettings(settings);
       }
       if (Array.isArray(data.team)) await DB.metaSet('team', data.team);   // names for assigning tasks
+      if (data.secLast !== undefined) await DB.metaSet('secLast', data.secLast);   // main supervisor: newest security event
       await DB.metaSet('lastPull', data.serverTime || Date.now());
       await DB.metaSet('lastSync', Date.now());
       await DB.metaSet('lastSyncError', '');

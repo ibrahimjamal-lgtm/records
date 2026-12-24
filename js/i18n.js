@@ -1,4 +1,4 @@
-/* SNU Greenhouse Farm Records — language (English / Somali).
+﻿/* SNU Greenhouse Farm Records — language (English / Somali).
 
    The app is written in English. When Somali is chosen, every text shown on the screen is looked up
    in SO (below) and replaced. Saved records, the Google Sheet and the CSV exports stay in English,
@@ -242,6 +242,39 @@ const SO = {
   'Open the team list': 'Fur liiska kooxda', 'Who is on the team.': 'Yaa kooxda ku jira.', 'Help': 'Caawimaad', 'Where is my data?': 'Xogtaydu xaggee bay taal?',
   'This phone': 'Taleefankan', 'Records waiting to be sent:': 'Diiwaannada sugaya in la diro:', 'Keep the app installed until they are sent.': 'Ha ka saarin app-ka ilaa la diro.',
   'Need help?': 'Caawimaad ma u baahan tahay?', 'Call': 'Wac', 'E-mail': 'Iimayl',
+  // v1.7 — forgot username / password, security, photo report, pest helper, reading corner
+  'Forgot username?': 'Ma ilowday magaca isticmaalaha?',
+  'Take a close, sharp photo in daylight (one leaf or fruit, both sides if you can). The AI gives the likely cause and what to check. It can be wrong: always check with the guide below and the supervisor, and never spray because of the AI alone.': 'Ka qaad sawir dhow oo cad maalintii (hal caleen ama miro, labada dhinac haddii ay suurtagal tahay). AI-gu wuxuu sheegayaa sababta u badan iyo waxa la hubiyo. Wuu khaldami karaa: had iyo jeer ku hubi hagaha hoose iyo kormeeraha, hana buufin sababtoo ah AI-ga oo keliya.',
+  'Short notes about cucumber and greenhouse work, summarised from guidelines and manuals. Read one a day! See also': 'Qoraallo gaaban oo ku saabsan qajaarka iyo shaqada greenhouse-ka, laga soo koobay hagayaal iyo buugaag. Akhri mid maalin kasta! Eeg sidoo kale',
+  '(optional)': '(ikhtiyaari)', '(online)': '(internet)', 'just now': 'hadda',
+  'e.g. yellow spots on older leaves in Greenhouse B, started 3 days ago': 'tus. barro jaalle ah oo caleemaha waaweyn ee Greenhouse B, bilaabmay 3 maalmood ka hor', 'Send': 'Dir', 'Username': 'Magaca isticmaalaha',
+  'Student ID, phone or e-mail': 'Lambarka ardayga, taleefanka ama iimaylka',
+  'I have a code (main supervisor)': 'Waxaan haystaa koodh (kormeeraha guud)', '6-digit code from the e-mail': 'Koodhka 6-da god ee iimaylka',
+  'New password (at least 8 characters)': 'Furaha sirta cusub (ugu yaraan 8 xaraf)', 'Save new password': 'Kaydi furaha sirta cusub',
+  'Back to log in': 'Ku noqo gelitaanka', 'Username (e-mail)': 'Magaca isticmaalaha (iimayl)',
+  'Wrong username or password.': 'Magaca isticmaalaha ama furaha sirta waa khalad.',
+  'New password saved ✔ — log in with it now.': 'Furaha sirta cusub waa la kaydiyay ✔ — hadda ku gal.',
+  'The two new passwords are not the same.': 'Labada furaha sirta cusub isku mid ma aha.',
+  'Security & alerts': 'Ammaanka & digniinaha', 'Refresh': 'Cusboonaysii', 'Unlock': 'Fur',
+  'AI helper (photo pest & disease check)': 'Caawiyaha AI (hubinta cayayaanka & cudurka sawirka)',
+  'Tools': 'Qalabka', 'Photo report': 'Warbixinta sawirada', 'Pest & disease helper': 'Caawiyaha cayayaanka & cudurrada', 'Reading corner': 'Geeska akhriska',
+  'Pest helper': 'Caawiyaha cayayaanka', 'Add photo': 'Ku dar sawir', 'Add a note': 'Ku dar qoraal', 'Notes on this photo': 'Qoraallada sawirkan',
+  'none yet': 'weli ma jiro', 'All sections': 'Dhammaan qaybaha', '7 days': '7 maalmood', '30 days': '30 maalmood', '120 days': '120 maalmood', 'All time': 'Wakhti kasta',
+  'Print / PDF': 'Daabac / PDF', 'Excel (CSV)': 'Excel (CSV)', 'Section': 'Qaybta', 'Note — what does the photo show?': 'Qoraal — maxuu sawirku muujinayaa?',
+  'Note added ✔': 'Qoraalka waa lagu daray ✔', 'Delete this note?': 'Tirtir qoraalkan?',
+  'Crop growth': 'Koritaanka dalagga', 'Plant health / pests': 'Caafimaadka dhirta / cayayaanka', 'Irrigation / drip': 'Waraabin / drip', 'Fertigation': 'Bacrimin biyo-raac',
+  'Spraying': 'Buufin', 'Harvest': 'Goosasho', 'Greenhouse / repairs': 'Greenhouse / dayactir', 'Hygiene / GAP': 'Nadaafad / GAP', 'Visitors / training': 'Booqdayaal / tababar',
+  'Ask the AI about a photo': 'Weydii AI-ga sawir', 'Ask the AI': 'Weydii AI-ga', 'What do you see?': 'Maxaad aragtaa?',
+  'Guide: what do you see?': 'Hage: maxaad aragtaa?', 'What you see:': 'Waxa aad aragto:', 'Why it happens:': 'Sababta:', 'Prevent:': 'Ka hortag:', 'What to do:': 'Waxa la sameeyo:',
+  'Record this (Plant health)': 'Diiwaangeli (Caafimaadka dhirta)', 'Save as Plant health record': 'U kaydi diiwaan caafimaadka dhirta',
+  'AI answer (Google Gemini) — a suggestion, not a diagnosis.': 'Jawaabta AI (Google Gemini) — talo, ma aha baaritaan.',
+  'Add a photo or describe what you see.': 'Ku dar sawir ama sharax waxa aad aragto.',
+  'Add a topic': 'Ku dar mawduuc', 'From your supervisor': 'Kormeerahaaga ka yimid', 'Topics': 'Mawduucyada', 'Reading topic': 'Mawduuc akhris',
+  'Logins, passwords and safety': 'Gelitaanka, furayaasha sirta iyo ammaanka',
+  'White powder on leaves': 'Budo cad oo caleemaha ah', 'Yellow / angular spots': 'Barro jaalle ah / gees leh', 'Tiny pale dots, webbing': 'Dhibco yaryar oo cirro leh, shabag',
+  'Silver streaks, scars': 'Xariijin lacag-midab ah, nabarro', 'Winding tunnels in leaves': 'Godad qalloocan oo caleemaha gudaha ah', 'Small insects / sticky leaves': 'Cayayaan yaryar / caleemo dhegdheg leh',
+  'Curled or mottled young leaves': 'Caleemo yaryar oo duuban ama barbar leh', 'Wilting plant': 'Geed engegaya', 'Rotting or cracked stem': 'Jirrid qudhmaysa ama dillaacsan',
+  'Swollen roots (galls)': 'Xidido bararsan', 'Seedlings fall over': 'Geedo yaryar oo dhaca', 'Fruit problem': 'Dhibaato miro', 'Pale / yellow leaves (no spots)': 'Caleemo cirro / jaalle ah (barro la\'aan)',
   'No tasks yet. Add one, or load the season plan built from the Spring 2026 activity plans.': 'Weli hawl ma jirto. Ku dar mid, ama soo rar qorshaha xilliga ee laga sameeyay qorshayaasha Gu\'ga 2026.',
   'See who is on the team, who is active now and when each person last used the app.': 'Eeg cidda kooxda ku jirta, cidda hadda firfircoon iyo goorta qof walba ugu dambeysay isticmaalay app-ka.',
   'For a forgotten password, a login that ended, a problem with the app or a question about the work. Send your name, student ID and a photo of the screen if something looks wrong.': 'Furaha sirta oo la ilaaway, gelitaan dhammaaday, dhibaato app-ka ah ama su\'aal ku saabsan shaqada. Soo dir magacaaga, lambarka ardayga iyo sawirka shaashadda haddii wax khaldan yihiin.',
@@ -302,6 +335,9 @@ const SO = {
 
 /* Texts with numbers or names in them. Each is a pattern and the Somali text ($1, $2 = the parts in brackets). */
 const SO_PATTERNS = [
+  [/^Wrong username or password\. (\d+) tr(?:ies|y) left before a (\d+)-minute wait\.$/, 'Magaca isticmaalaha ama furaha sirta waa khalad. $1 isku day ayaa kuu haray ka hor sugitaan $2 daqiiqo ah.'],
+  [/^Too many wrong passwords\. Try again in (\d+) minute\(?s?\)?\.$/, 'Furayaal sir oo khalad ah oo badan. Isku day mar kale $1 daqiiqo kadib.'],
+  [/^(\d+) wrong passwords\. Wait (\d+) minutes, then try again \((\d+) more wait\(s\) before the login is blocked\)\.$/, '$1 furayaal sir oo khalad ah. Sug $2 daqiiqo, kadib isku day ($3 sugitaan oo kale ka hor inta aan gelitaanka la xannibin).'],
   [/^(\d+)\/(\d+) done$/, '$1/$2 waa la qabtay'],
   [/^(\d+) tasks?$/, '$1 hawlood'],
   [/^My tasks \((\d+)\)$/, 'Hawlahayga ($1)'],
