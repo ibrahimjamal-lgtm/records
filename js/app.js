@@ -1,7 +1,7 @@
 ﻿/* SNU Greenhouse Farm Records — user interface.
    Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 // Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
 const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
 const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
@@ -262,6 +262,7 @@ function route() {
     case 'photos': html = renderPhotos(); break;
     case 'pests': html = renderPests(); break;
     case 'learn': html = renderLearn(parts[1]); break;
+    case 'companies': html = renderCompanies(); break;
     default: html = renderToday();
   }
   view.innerHTML = html;
@@ -539,7 +540,7 @@ function renderToday() {
   <h2>Quick record</h2>
   ${tilesHtml()}
   <h2>Tools</h2>
-  <div class="tools"><a class="tool" href="#/photos"><span>📷</span><b>Photo report</b></a><a class="tool" href="#/pests"><span>🐛</span><b>Pest & disease helper</b></a><a class="tool" href="#/learn"><span>📚</span><b>Reading corner</b></a></div>
+  <div class="tools"><a class="tool" href="#/photos"><span>📷</span><b>Photo report</b></a><a class="tool" href="#/pests"><span>🐛</span><b>Pest & disease helper</b></a><a class="tool" href="#/learn"><span>📚</span><b>Reading corner</b></a><a class="tool" href="#/companies"><span>🏢</span><b>Agri companies</b></a></div>
   <h2>Recorded today <small>${todayRecs.length}</small></h2>
   ${todayRecs.length ? `<ul class="list">${todayRecs.sort((a, b) => b.createdAt - a.createdAt).map(recordRow).join('')}</ul>` : '<p class="muted">Nothing recorded yet today.</p>'}`;
 }
@@ -1153,6 +1154,55 @@ function renderLearn(key) {
   ${LEARN.map(t => `<details class="card help" id="l-${t.key}" ${key === t.key ? 'open' : ''}><summary><b>${t.icon} ${esc(t.title)}</b></summary>
     <div class="helpbody" data-notr>${t.body}<p class="hint">Sources: ${esc(t.src)}</p></div></details>`).join('')}
   <p class="hint">Training summaries in our own words — always follow product labels and the supervisor. Somali versions of these notes can be added by supervisors with ＋ Add a topic.</p>`;
+}
+
+/* ---------- AGRI COMPANIES (Mogadishu) ---------- */
+function companyList() {
+  const catByLabel = Object.fromEntries(COMPANY_CATS.map(c => [c[2], c[0]]));
+  const own = records().filter(r => r.type === 'company').map(r => ({
+    rec: r, name: r.data.name, cats: [catByLabel[r.data.cat] || 'inputs'], offers: r.data.offers || '', address: r.data.address || '',
+    phones: (r.data.phone || '').split(/[,;/]/).map(s => s.trim()).filter(Boolean), wa: r.data.whatsapp || '',
+    email: r.data.email || '', web: /facebook\.com/i.test(r.data.website || '') ? '' : (r.data.website || ''),
+    fb: /facebook\.com/i.test(r.data.website || '') ? r.data.website : '', note: r.data.note || '', by: r.by, checked: niceDate(r.date)
+  }));
+  return own.concat(COMPANIES);
+}
+function telHref(p) { return 'tel:' + String(p).replace(/[^\d+]/g, ''); }
+function waHref(p) { return 'https://wa.me/' + String(p).replace(/\D/g, ''); }
+function prettyPhone(p) { const d = String(p).replace(/[^\d+]/g, ''); const m = d.match(/^\+252(\d{2})(\d{3})(\d+)$/); return m ? `+252 ${m[1]} ${m[2]} ${m[3]}` : String(p); }
+function linkUrl(u) { return /^https?:\/\//i.test(u) ? u : 'https://' + u; }
+function renderCompanies() {
+  const cat = S.coCat || 'all';
+  const list = companyList().filter(c => cat === 'all' || c.cats.includes(cat));
+  const counts = {}; companyList().forEach(c => c.cats.forEach(k => { counts[k] = (counts[k] || 0) + 1; }));
+  const chip = (k, label) => `<button class="chip ${cat === k ? 'on' : ''}" data-action="co-cat" data-v="${k}">${label}</button>`;
+  const card = c => {
+    const cats = c.cats.map(k => COMPANY_CAT[k] ? `<span class="tag">${COMPANY_CAT[k][1]} <span>${esc(COMPANY_CAT[k][2])}</span></span>` : '').join(' ');
+    const btns = [
+      ...c.phones.map(p => `<a class="btn small" href="${telHref(p)}">📞 ${esc(prettyPhone(p))}</a>`),
+      c.wa ? `<a class="btn small" href="${esc(waHref(c.wa))}" target="_blank" rel="noopener">💬 WhatsApp</a>` : '',
+      c.email ? `<a class="btn small" href="mailto:${esc(c.email)}">✉️ E-mail</a>` : '',
+      c.web ? `<a class="btn small" href="${esc(linkUrl(c.web))}" target="_blank" rel="noopener">🌐 Website</a>` : '',
+      c.fb ? `<a class="btn small" href="${esc(linkUrl(c.fb))}" target="_blank" rel="noopener">📘 Facebook</a>` : ''
+    ].join('');
+    const search = [c.name, c.offers, c.address, c.note, ...c.cats.map(k => COMPANY_CAT[k] ? COMPANY_CAT[k][2] : '')].join(' ').toLowerCase();
+    return `<div class="card cocard" data-s="${esc(search)}">
+      <div class="row"><h3 style="margin:0;margin-right:auto" data-notr>${c.rec ? '📌 ' : ''}${esc(c.name)}</h3>${c.rec && canEdit(c.rec) ? `<a class="btn small" href="#/edit/${encodeURIComponent(c.rec.id)}">✏️</a>` : ''}</div>
+      <div class="cotags">${cats}</div>
+      ${c.offers ? `<p class="pc-note" data-notr>${esc(c.offers)}</p>` : ''}
+      ${c.address ? `<p class="muted" style="margin:.2rem 0">📍 <span data-notr>${esc(c.address.replace(/[.\s]+$/, ''))}</span>${/mogadishu/i.test(c.address) ? '' : ', Mogadishu'}</p>` : ''}
+      ${btns ? `<div class="row wrap cobtns">${btns}</div>` : '<p class="hint">No public phone or e-mail.</p>'}
+      ${c.note ? `<p class="alert" style="margin:.4rem 0 0">⚠️ <span data-notr>${esc(c.note)}</span></p>` : ''}
+      <p class="hint" style="margin:.35rem 0 0">${c.rec ? `Added by ${esc(c.rec.by || '')} · ${esc(c.checked || '')}` : `Checked ${esc(c.checked || '')}${c.active ? ' · ' + `<span data-notr>${esc(c.active)}</span>` : ''}${c.since ? ' · since ' + esc(c.since) : ''} · <a href="${esc(c.src)}" target="_blank" rel="noopener">source</a>`}</p>
+    </div>`;
+  };
+  return `
+  <div class="row"><h1 style="margin-right:auto">🏢 Agri companies — Mogadishu</h1>${isSup() ? '<a class="btn small primary" href="#/new/company">＋ Add a company</a>' : ''}</div>
+  <p class="muted">Suppliers, buyers and services for our greenhouses, collected from public sources (company websites, the Ministry, business listings) in December 2026. Phone numbers change — call before you go. SNU does not recommend any one company.</p>
+  <input type="search" data-action="co-search" placeholder="Search: seeds, drip, fertilizer, solar, Hodan…" value="" style="margin-bottom:.5rem">
+  <div class="chips">${chip('all', `<span>All</span> (${companyList().length})`)}${COMPANY_CATS.filter(c => counts[c[0]]).map(c => chip(c[0], `${c[1]} <span>${esc(c[2])}</span> (${counts[c[0]]})`)).join('')}</div>
+  <div class="cogrid">${list.map(card).join('')}</div>
+  <p class="hint">Know a good supplier, or found a wrong number? ${isSup() ? 'Use ＋ Add a company, or ✏️ on your own entries.' : 'Tell your supervisor — they can add it here.'}</p>`;
 }
 
 /* ---------- SCHEDULE ---------- */
@@ -2345,6 +2395,7 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'pest-sym': S.pestSym = el.dataset.v; route(); break;
+    case 'co-cat': S.coCat = el.dataset.v; route(); break;
     case 'pest-record': {
       const p = PEST_BY_KEY[el.dataset.k];
       sessionStorage.setItem('formPrefill', JSON.stringify({ issues: [p.issue], issueOther: p.name }));
@@ -2528,6 +2579,11 @@ document.addEventListener('input', e => {
     clearTimeout(e.target._t);
     const pos = e.target.selectionStart;
     e.target._t = setTimeout(() => { route(); const s = $('[data-action="search"]'); if (s) { s.focus(); s.setSelectionRange(pos, pos); } }, 350);
+    return;
+  }
+  if (e.target.matches('[data-action="co-search"]')) {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('.cocard').forEach(c => { c.hidden = !!q && !c.dataset.s.includes(q); });
     return;
   }
   if (e.target.closest('form[data-form="record"]')) refreshComputed();

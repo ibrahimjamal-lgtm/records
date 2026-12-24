@@ -341,6 +341,22 @@ const RECORD_TYPES = [
       { k: 'source', l: 'Source / link', t: 'text', ph: 'e.g. FAO manual, page 12, or a web link' }
     ],
     summary: r => r.title || ''
+  },
+  {
+    key: 'company', label: 'Agri company', icon: '🏢', color: '#00695c', shared: true, supOnly: true,
+    help: 'A supplier, buyer or service in Mogadishu for the team\'s 🏢 Agri companies list.',
+    fields: [
+      { k: 'name', l: 'Company name', t: 'text', req: true },
+      { k: 'cat', l: 'Type', t: 'select', o: ['Fertilizer & farm inputs', 'Seeds & seedlings', 'Greenhouses & irrigation', 'Solar pumps & energy', 'Tractors & machinery', 'Veterinary & animal feed', 'Buyers & produce market', 'Research, testing & training', 'Government & rules', 'Markets'], req: true },
+      { k: 'offers', l: 'What they sell or do', t: 'textarea' },
+      { k: 'address', l: 'Address / district', t: 'text', ph: 'e.g. KM4, Hodan' },
+      { k: 'phone', l: 'Phone', t: 'text', ph: '+252 61 …' },
+      { k: 'whatsapp', l: 'WhatsApp (if different)', t: 'text' },
+      { k: 'email', l: 'E-mail', t: 'text' },
+      { k: 'website', l: 'Website or Facebook link', t: 'text' },
+      { k: 'note', l: 'Our experience / note', t: 'textarea', ph: 'e.g. good drip tape, delivered in 2 days, prices Dec 2026' }
+    ],
+    summary: r => (r.name || '') + (r.cat ? ' — ' + r.cat : '')
   }
 ];
 
