@@ -1,7 +1,7 @@
 ﻿/* SNU Greenhouse Farm Records — user interface.
    Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 // Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
 const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
 const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
@@ -1957,7 +1957,7 @@ function renderAccount() {
   <div class="card"><h3>Help</h3><div class="actions"><a class="btn" href="#/help">❓ How to use the app</a><a class="btn" href="#/learn">📚 Reading corner</a><a class="btn" href="#/pests">🐛 Pest helper</a><a class="btn" href="#/help?s=data">🔐 Where is my data?</a></div></div>
   ${contactHtml()}
   <div class="card"><h3>This phone</h3><p class="muted">Records waiting to be sent: <b>${S.items.filter(i => i.synced === 0).length}</b>. Keep the app installed until they are sent.</p>
-    <div class="actions"><button class="btn" data-action="sync-now">⟳ Sync now</button></div></div>
+    <div class="actions"><button class="btn" data-action="sync-now">⟳ Sync now</button><button class="btn" data-action="force-update">🔄 Update the app now</button></div></div>
   <p class="muted" style="text-align:center">SNU Greenhouse Farm Records v${APP_VERSION}</p>`;
 }
 
@@ -2059,7 +2059,7 @@ function renderAdmin() {
   <div class="card">
     <h3>🔌 Connection</h3>
     <p class="muted" style="word-break:break-all">Sync link: ${esc(s.syncUrl)}</p>
-    <div class="actions"><button class="btn" data-action="sync-now">⟳ Sync now</button><a class="btn" href="#/help?s=data">🔐 Who can see the data?</a></div>
+    <div class="actions"><button class="btn" data-action="sync-now">⟳ Sync now</button><button class="btn" data-action="force-update">🔄 Update the app now</button><a class="btn" href="#/help?s=data">🔐 Who can see the data?</a></div>
   </div>
   <p class="muted" style="text-align:center">SNU Greenhouse Farm Records v${APP_VERSION} · Somali National University, Department of General Agriculture</p>`;
 }
@@ -2561,6 +2561,7 @@ document.addEventListener('click', async e => {
     }
     case 'pest-sym': S.pestSym = el.dataset.v; route(); break;
     case 'co-cat': S.coCat = el.dataset.v; route(); break;
+    case 'force-update': forceUpdate(); break;
     case 'set-theme': localStorage.setItem('theme', el.dataset.t); applyTheme(); route(); break;
     case 'theme-toggle': localStorage.setItem('theme', themeNow() === 'dark' ? 'light' : 'dark'); applyTheme(); break;
     case 'mk-crop': S.mkCrop = el.dataset.v; route(); break;
@@ -2962,6 +2963,22 @@ function renderInstall() {
     <p style="text-align:center"><a class="btn" href="#/today">Back</a></p>`;
 }
 
+/* 🔄 Update the app now: throw away the stored app files (never the records — those are in a separate
+   store on the phone) and load the newest version from the internet. */
+async function forceUpdate() {
+  if (!navigator.onLine) { toast('You need internet to update the app.', 4000); return; }
+  toast('Updating the app…', 8000);
+  try { if (S.items.some(i => i.synced === 0)) await doSync(false); } catch (e) { /* records stay safe on the phone */ }
+  try {
+    if ('serviceWorker' in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+    for (const p of ['./', 'index.html', 'styles.css', 'sw.js', 'js/app.js', 'js/schema.js', 'js/i18n.js', 'js/companies.js', 'js/resources.js', 'js/learn.js', 'js/sync.js', 'js/db.js', 'js/tasks.js', 'js/config.js'])
+      await fetch(p, { cache: 'reload' }).catch(() => {});
+  } catch (e) { /* reload anyway */ }
+  S._reloading = true;
+  location.reload();
+}
+
 async function boot() {
   S.settings = await getSettings();
   await applySetupLink();
@@ -2978,8 +2995,13 @@ async function boot() {
       location.reload();
     });
     try {
-      S.reg = await navigator.serviceWorker.register('sw.js');
+      S.reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
       navigator.serviceWorker.addEventListener('message', ev => { if (ev.data === 'synced') reload().then(route); });
+      // An installed app can stay open for days: look for a new version each time it is opened again, and every 30 minutes.
+      const check = () => { if (navigator.onLine && S.reg) S.reg.update().catch(() => {}); };
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+      setInterval(check, 30 * 60 * 1000);
+      check();
     } catch (e) { console.warn('Service worker not registered', e); }
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
