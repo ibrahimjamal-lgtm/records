@@ -1,10 +1,10 @@
 ﻿/* Service worker: makes the app open with no internet, retries sync in the background,
    and shows a daily task summary where the phone supports periodic background sync. */
 
-const CACHE = 'snu-records-v1.5.7';
+const CACHE = 'snu-records-v1.6.0';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/config.js', 'js/schema.js', 'js/db.js', 'js/tasks.js', 'js/sync.js', 'js/app.js',
+  'js/config.js', 'js/schema.js', 'js/db.js', 'js/tasks.js', 'js/sync.js', 'js/i18n.js', 'js/app.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'
 ];
 
