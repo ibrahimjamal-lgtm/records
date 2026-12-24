@@ -6,6 +6,18 @@ const PRODUCTS_FERT = ['15-30-15 (NPK)', 'NPK Liquid', 'DAP', 'Potassium', 'Calc
 const PRODUCTS_SPRAY = ['Sato plus', 'Akaris', 'Profile', 'Malathion', 'Farmcare', 'Action Top', 'Velum', 'Alfas', 'Neem / botanical', 'Other'];
 // SNU crop stages (days after sowing): 0–9, 10–29, 30–44, 45+ — same names as CROP_STAGES in app.js.
 const STAGES = ['Sowing & germination', 'Vegetative', 'Flowering', 'Flowering & fruiting', 'End of season'];
+const EXPENSE_CATS = ['Labour / wages', 'Transport', 'Repairs & maintenance', 'Water', 'Electricity / fuel', 'Packaging', 'Market fees', 'Rent', 'Other'];
+/* Budget lines: what the supervisor plans, and which input / expense categories count against each line. */
+const BUDGET_LINES = [
+  { key: 'seed', label: 'Seeds & seedlings', plan: 'pSeed', planLabel: 'Planned: seeds (US$)', input: ['Seed'], expense: [] },
+  { key: 'fert', label: 'Fertilizer', plan: 'pFert', planLabel: 'Planned: fertilizer (US$)', input: ['Fertilizer'], expense: [] },
+  { key: 'pest', label: 'Pesticide', plan: 'pPest', planLabel: 'Planned: pesticide (US$)', input: ['Pesticide'], expense: [] },
+  { key: 'labour', label: 'Labour', plan: 'pLabour', planLabel: 'Planned: labour (US$)', input: ['Labour'], expense: ['Labour / wages'] },
+  { key: 'water', label: 'Water & fuel', plan: 'pWater', planLabel: 'Planned: water & fuel (US$)', input: ['Water'], expense: ['Water', 'Electricity / fuel'] },
+  { key: 'transport', label: 'Transport', plan: 'pTransport', planLabel: 'Planned: transport (US$)', input: ['Transport'], expense: ['Transport'] },
+  { key: 'repairs', label: 'Tools & repairs', plan: 'pRepairs', planLabel: 'Planned: tools & repairs (US$)', input: ['Tools / equipment'], expense: ['Repairs & maintenance'] },
+  { key: 'other', label: 'Other', plan: 'pOther', planLabel: 'Planned: other (US$)', input: [], expense: [] }   // everything else
+];
 
 const RECORD_TYPES = [
   {
@@ -137,7 +149,7 @@ const RECORD_TYPES = [
     summary: r => `${r.kg || 0} kg${r.fruits ? ' · ' + r.fruits + ' fruits' : ''}`
   },
   {
-    key: 'sale', label: 'Sale / Distribution', icon: '💰', color: '#f9a825',
+    key: 'sale', label: 'Sale / Distribution', icon: '💰', color: '#f9a825', shared: true,
     help: 'Every kilogram that leaves the greenhouse: sold, donated (sadaqo) or wasted.',
     fields: [
       { k: 'kg', l: 'Quantity (kg)', t: 'number', req: true },
@@ -211,7 +223,7 @@ const RECORD_TYPES = [
     summary: r => r.grid && r.grid.mean ? `Mean ${r.grid.mean} L/h · EU ${r.grid.eu}% · CV ${r.grid.cv}%` : ''
   },
   {
-    key: 'input', label: 'Inputs bought / used', icon: '📦', color: '#455a64',
+    key: 'input', label: 'Inputs bought / used', icon: '📦', color: '#455a64', shared: true,
     help: 'Seeds, fertilizer, pesticide, tools. GAP traceability and project costs.',
     fields: [
       { k: 'movement', l: 'Movement', t: 'chips1', o: ['Bought / received', 'Used', 'Disposed'], def: 'Bought / received', req: true },
@@ -226,6 +238,36 @@ const RECORD_TYPES = [
       { k: 'remarks', l: 'Remarks', t: 'textarea' }
     ],
     summary: r => `${r.movement || ''}: ${r.item || ''} ${r.qty ? r.qty + ' ' + (r.unit || '') : ''}${r.cost ? ' · $' + r.cost : ''}`
+  },
+  {
+    // Money spent on services (not farm inputs). Counted in the 💵 Budget page with the inputs bought.
+    key: 'expense', label: 'Expense / payment', icon: '💸', color: '#8d6e63', shared: true,
+    help: 'Money spent that is not a farm input: labour, transport, repairs, water, fuel, market fees. Seeds, fertilizer and pesticide go in 📦 Inputs.',
+    fields: [
+      { k: 'category', l: 'Category', t: 'select', o: EXPENSE_CATS, req: true },
+      { k: 'item', l: 'What was paid for', t: 'text', req: true, ph: 'e.g. 2 casual workers for weeding' },
+      { k: 'cost', l: 'Amount paid (US$)', t: 'number', req: true },
+      { k: 'paidTo', l: 'Paid to', t: 'text' },
+      { k: 'payment', l: 'Payment method', t: 'chips1', o: ['EVC Plus', 'Cash', 'Bank', 'Other'], def: 'EVC Plus' },
+      { k: 'receipt', l: 'Receipt / reference no.', t: 'text' },
+      { k: 'remarks', l: 'Remarks', t: 'textarea' }
+    ],
+    summary: r => `${r.category || ''}: ${r.item || ''}${r.cost !== '' && r.cost != null ? ' · $' + r.cost : ''}`
+  },
+  {
+    // The supervisor's plan for one season; made from the 💵 Budget page, not shown on the record tiles.
+    key: 'budget', label: 'Season budget plan', icon: '📋', color: '#33691e', shared: true, supOnly: true,
+    help: 'The planned costs and expected harvest for one season. The 💵 Budget page compares it with what was really spent and sold.',
+    fields: [
+      { k: 'season', l: 'Season name', t: 'text', req: true, ph: 'e.g. Spring 2027 cucumber' },
+      { k: 'start', l: 'Season start', t: 'date', req: true },
+      { k: 'end', l: 'Season end', t: 'date', req: true },
+      ...BUDGET_LINES.map(b => ({ k: b.plan, l: b.planLabel, t: 'number' })),
+      { k: 'expKg', l: 'Expected harvest sold (kg)', t: 'number' },
+      { k: 'expPrice', l: 'Expected price (US$ per kg)', t: 'number', def: 0.4 },
+      { k: 'notes', l: 'Notes', t: 'textarea' }
+    ],
+    summary: r => `${r.season || ''} · ${r.start || ''} → ${r.end || ''}`
   },
   {
     key: 'issue', label: 'Problem / Maintenance', icon: '🔧', color: '#6d4c41',

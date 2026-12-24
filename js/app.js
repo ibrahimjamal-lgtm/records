@@ -1,7 +1,7 @@
 ﻿/* SNU Greenhouse Farm Records — user interface.
    Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
 
-const APP_VERSION = '1.5.7';
+const APP_VERSION = '1.6.0';
 // Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
 const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
 const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
@@ -13,7 +13,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const today = () => ymd(new Date());
 const nowHM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
-const fmt = (n, d = 1) => n == null ? '–' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d });
+const fmt = (n, d = 1) => n == null ? '–' : Number(n).toLocaleString(I18N.locale, { maximumFractionDigits: d });
 function niceDate(s) {
   if (!s) return '';
   const d = parseYmd(s);
@@ -21,7 +21,7 @@ function niceDate(s) {
   if (s === t) return 'Today';
   if (s === addDays(t, -1)) return 'Yesterday';
   if (s === addDays(t, 1)) return 'Tomorrow';
-  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+  return d.toLocaleDateString(I18N.locale, { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
 }
 function toast(msg, ms = 2600) {
   const t = $('#toast');
@@ -68,7 +68,7 @@ function agoText(ms) {
 function activityHtml(u) {
   if (!u.lastSeen) return '<span class="act off">⚪ never used the app</span>';
   const fresh = Date.now() - u.lastSeen < (u.activeMinutes || 6) * 60000;
-  return fresh ? '<span class="act on">🟢 active now</span>' : `<span class="act">⚪ last active ${esc(agoText(u.lastSeen))} <small>(${esc(new Date(u.lastSeen).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))})</small></span>`;
+  return fresh ? '<span class="act on">🟢 active now</span>' : `<span class="act">⚪ last active ${esc(agoText(u.lastSeen))} <small>(${esc(new Date(u.lastSeen).toLocaleString(I18N.locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))})</small></span>`;
 }
 
 /* ---------- crop water need (FAO-56 style) and VPD ---------- */
@@ -234,7 +234,7 @@ function route() {
   if (isSup()) { last.href = '#/reports'; last.dataset.nav = 'reports'; last.innerHTML = '<span>📊</span>Reports'; }
   else { last.href = '#/help'; last.dataset.nav = 'help'; last.innerHTML = '<span>❓</span>Guide'; }
   $('.bottomnav').style.display = S.settings.token ? '' : 'none';
-  $$('.bottomnav a').forEach(a => a.classList.toggle('active', a.dataset.nav === parts[0] || (parts[0] === '' && a.dataset.nav === 'today')));
+  $$('.bottomnav a').forEach(a => a.classList.toggle('active', a.dataset.nav === parts[0] || (parts[0] === 'budget' && a.dataset.nav === 'reports') || (parts[0] === '' && a.dataset.nav === 'today')));
   const view = $('#view');
   if (!S.settings.token && parts[0] !== 'help' && parts[0] !== 'install') { view.innerHTML = renderLogin(); window.scrollTo(0, 0); return; }
   let html;
@@ -252,6 +252,7 @@ function route() {
     case 'team': html = renderTeam(); break;
     case 'template': html = isSup() ? renderTemplate() : supOnly('Loading the season plan'); break;
     case 'reports': html = isSup() ? renderReports() : supOnly('Reports and data downloads'); break;
+    case 'budget': html = isSup() ? renderBudget() : supOnly('The budget'); break;
     case 'settings': html = isSup() ? renderAdmin() : renderAccount(); break;
     case 'help': html = renderHelp(); break;
     case 'install': html = renderInstall(); break;
@@ -273,6 +274,7 @@ function renderLogin() {
   const role = localStorage.getItem('loginRole') || 'intern';
   const opt = (v, icon, label) => `<label class="roleopt"><input type="radio" name="role" value="${v}" ${role === v ? 'checked' : ''}><span>${icon}<b>${label}</b></span></label>`;
   return `
+  ${langSwitch()}
   <div class="welcome"><img src="icons/icon.svg" alt=""><h1>SNU Greenhouse Records</h1>
   <p class="muted">You need internet to log in the first time; after that the app works offline.</p></div>
   ${installBanner('login')}
@@ -401,7 +403,7 @@ function renderToday() {
 
   return `
   <div class="row"><a href="#/settings" title="My profile">${avatarHtml(S.settings.user, S.settings.photo, 'big')}</a><div><h1>${greet}, ${esc((S.settings.user || '').split(' ')[0])}</h1>
-  <small>${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · ${roleLabel()}</small></div>
+  <small>${esc(new Date().toLocaleDateString(I18N.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · ${roleLabel()}</small></div>
   <span class="spacer"></span>${isSup() || isLeader() ? '<a class="btn small" href="#/team">👥 Team</a>' : ''}</div>
   ${ghFilter(gh, 'today')}
   ${installBanner('today')}
@@ -525,7 +527,7 @@ function ghFilter(current, scope) {
   return `<div class="filters noprint">${ghs.map(g => `<button class="chip ${current === g ? 'on' : ''}" data-action="gh-filter" data-scope="${scope}" data-gh="${esc(g)}">${g === 'all' ? 'All greenhouses' : esc(g)}</button>`).join('')}</div>`;
 }
 function tilesHtml() {
-  return `<div class="tiles">${RECORD_TYPES.filter(t => !t.auto).map(t => `<a class="tile" style="--c:${t.color}" href="#/new/${t.key}"><span class="ico">${t.icon}</span>${esc(t.label)}</a>`).join('')}</div>`;
+  return `<div class="tiles">${RECORD_TYPES.filter(t => !t.auto && !t.supOnly).map(t => `<a class="tile" style="--c:${t.color}" href="#/new/${t.key}"><span class="ico">${t.icon}</span>${esc(t.label)}</a>`).join('')}</div>`;
 }
 /* Tasks of one day under Morning / Noon / Afternoon headings; the session going on now is marked. */
 function sessionGroups(list, day) {
@@ -579,12 +581,13 @@ function renderRecords() {
   if (qp.get('type')) S.recFilter.type = qp.get('type');
   const f = S.recFilter;
   const q = f.q.toLowerCase();
-  const list = records().filter(r => (f.type === 'all' || r.type === f.type) && ghMatch(r.gh, f.gh) &&
+  const seen = t => !t || !t.supOnly || isSup();   // the season budget plan is for supervisors
+  const list = records().filter(r => seen(TYPE_BY_KEY[r.type]) && (f.type === 'all' || r.type === f.type) && ghMatch(r.gh, f.gh) &&
     (!q || JSON.stringify(r.data).toLowerCase().includes(q) || (r.by || '').toLowerCase().includes(q)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
   const groups = {};
   list.slice(0, 400).forEach(r => { (groups[r.date] = groups[r.date] || []).push(r); });
-  const typeChips = [{ key: 'all', label: 'All', icon: '' }, ...RECORD_TYPES].map(t =>
+  const typeChips = [{ key: 'all', label: 'All', icon: '' }, ...RECORD_TYPES.filter(seen)].map(t =>
     `<button class="chip ${f.type === t.key ? 'on' : ''}" data-action="type-filter" data-type="${t.key}">${t.icon} ${esc(t.label)}</button>`).join('');
   return `
   <h1>Records <small>${list.length}</small></h1>
@@ -609,6 +612,7 @@ function renderForm(typeKey, editId, params) {
   if (rec && !canEdit(rec)) return supOnly(`Changing ${rec.by}'s record`);
   const type = TYPE_BY_KEY[rec ? rec.type : typeKey];
   if (!type) return '<div class="card">Unknown record type.</div>';
+  if (type.supOnly && !isSup()) return supOnly('Planning the season budget');
   if (type.auto) return `<div class="card">${type.icon} <b>${esc(type.label)}</b> is saved automatically every morning — nothing to type. <a href="#/records?type=${type.key}">See the weather records</a></div>`;
   let data = rec ? JSON.parse(JSON.stringify(rec.data || {})) : {};
   let task = null;
@@ -644,7 +648,7 @@ function renderForm(typeKey, editId, params) {
     ${task && task.data.instructions ? `<div class="alert info">📋 ${esc(task.data.instructions)}</div>` : ''}
     <div class="grid2">
       <div class="field"><label class="req" for="f__gh">Greenhouse</label>
-        <select id="f__gh" name="__gh">${S.settings.greenhouses.map(g => `<option ${g === gh ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+        <select id="f__gh" name="__gh">${S.settings.greenhouses.concat(type.shared && S.settings.greenhouses.length > 1 ? ['All'] : []).map(g => `<option value="${esc(g)}" ${g === gh ? 'selected' : ''}>${g === 'All' ? 'Both greenhouses (shared)' : esc(g)}</option>`).join('')}</select></div>
       <div class="field"><label class="req" for="f__date">Date</label><input id="f__date" name="__date" type="date" value="${esc(date)}" max="${addDays(today(), 1)}"></div>
     </div>
     ${type.fields.map(f => fieldHtml(f, data)).join('')}
@@ -667,7 +671,7 @@ function fieldHtml(f, data) {
     case 'date': return wrap(`<input id="${id}" name="${f.k}" type="date" value="${esc(v)}">`);
     case 'time': return wrap(`<input id="${id}" name="${f.k}" type="time" value="${esc(v)}">`);
     case 'textarea': return wrap(`<textarea id="${id}" name="${f.k}" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`);
-    case 'select': return wrap(`<select id="${id}" name="${f.k}"><option value="">— choose —</option>${(v && !f.o.includes(v) ? [v, ...f.o] : f.o).map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>${f.hint ? `<div class="hint" data-hint="${f.hint}"></div>` : ''}`);
+    case 'select': return wrap(`<select id="${id}" name="${f.k}"><option value="">— choose —</option>${(v && !f.o.includes(v) ? [v, ...f.o] : f.o).map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>${f.hint ? `<div class="hint" data-hint="${f.hint}"></div>` : ''}`);
     case 'chips': case 'chips1': {
       const sel = f.t === 'chips' ? (Array.isArray(v) ? v : []) : [v];
       return wrap(`<div class="chips" data-chips="${f.k}" data-multi="${f.t === 'chips' ? 1 : 0}">${f.o.map(o => `<button type="button" class="chip ${sel.includes(o) ? 'on' : ''}" data-val="${esc(o)}">${esc(o)}</button>`).join('')}</div>`, false);
@@ -916,7 +920,7 @@ function renderSchedule() {
     const d = addDays(start, i);
     const n = occurrencesOn(all, d).length;
     const dt = parseYmd(d);
-    week += `<div class="day ${d === day ? 'sel' : ''}" data-action="sched-day" data-day="${d}">${dt.toLocaleDateString(undefined, { weekday: 'short' })}<b>${dt.getDate()}</b><span class="n">${n} task${n === 1 ? '' : 's'}</span></div>`;
+    week += `<div class="day ${d === day ? 'sel' : ''}" data-action="sched-day" data-day="${d}">${dt.toLocaleDateString(I18N.locale, { weekday: 'short' })}<b>${dt.getDate()}</b><span class="n">${n} task${n === 1 ? '' : 's'}</span></div>`;
   }
   const occ = occurrencesOn(all, day);
   const sorted = all.slice().sort((a, b) => (a.data.time || '').localeCompare(b.data.time || ''));
@@ -1204,7 +1208,7 @@ function renderReports() {
   const salesKg = sum(sales, r => r.data.kg);
   const revenue = sum(sales, r => (Number(r.data.kg) || 0) * (Number(r.data.price) || 0));
   const sprays = by('spray');
-  const costs = sum(by('input'), r => r.data.movement === 'Bought / received' ? r.data.cost : 0);
+  const costs = sum(by('input'), r => r.data.movement === 'Bought / received' ? r.data.cost : 0) + sum(by('expense'), r => r.data.cost);
   const germ = by('germination').filter(r => r.data.grid && r.data.grid.rate != null).sort((a, b) => b.date.localeCompare(a.date))[0];
   const emit = by('emitter').filter(r => r.data.grid && r.data.grid.mean).sort((a, b) => b.date.localeCompare(a.date))[0];
   // task completion up to today
@@ -1222,7 +1226,7 @@ function renderReports() {
   const periods = [['week', 'Last 7 days'], ['month', 'Last 30 days'], ['season', 'Last 120 days'], ['all', 'All time']];
   const sprayRows = sprays.sort((a, b) => b.date.localeCompare(a.date)).map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.gh)}</td><td>${esc(productName(r))}<br><small>${esc(r.data.activeIngredient || '')}</small></td><td>${esc(r.data.target || '')}</td><td>${esc(r.data.rate || '')} /16 L × ${esc(r.data.tanks || '')}</td><td>${esc(r.data.phi ?? '')} d → ${r.data.phi !== '' && r.data.phi != null ? esc(addDays(r.date, Number(r.data.phi))) : ''}</td><td>${esc(r.data.operator || r.by)}</td><td>${esc(r.data.ppe || '')}</td></tr>`).join('');
   return `
-  <h1>Reports</h1>
+  <div class="row"><h1>Reports</h1><span class="spacer"></span><a class="btn small primary noprint" href="#/budget">💵 Budget</a></div>
   <div class="filters noprint">${periods.map(([k, l]) => `<button class="chip ${S.repPeriod === k ? 'on' : ''}" data-action="rep-period" data-p="${k}">${l}</button>`).join('')}</div>
   <div class="filters noprint">${['all', ...S.settings.greenhouses].map(g => `<button class="chip ${gh === g ? 'on' : ''}" data-action="rep-gh" data-gh="${esc(g)}">${g === 'all' ? 'All greenhouses' : esc(g)}</button>`).join('')}</div>
   <p class="printonly"><b>SNU Greenhouse — farm record report</b><br>${esc(gh === 'all' ? 'All greenhouses' : gh)} · ${esc(from < '2000' ? 'All time' : from + ' to ' + to)} · printed ${esc(new Date().toLocaleString())}</p>
@@ -1231,7 +1235,7 @@ function renderReports() {
     <div class="stat"><small>💧 Water applied</small><b>${fmt(litres / 1000, 2)} m³</b><small>${irr.length} irrigation sessions${estimated ? ' (some estimated)' : ''}</small></div>
     <div class="stat"><small>🥒 Harvested</small><b>${fmt(sum(harv, r => r.data.kg))} kg</b><small>${harv.length} harvests · reject ${fmt(sum(harv, r => r.data.rejected))} kg</small></div>
     <div class="stat"><small>💰 Sales</small><b>$${fmt(revenue, 2)}</b><small>${fmt(salesKg)} kg · avg $${salesKg ? fmt(revenue / salesKg, 2) : '–'}/kg</small></div>
-    <div class="stat"><small>📦 Inputs bought</small><b>$${fmt(costs, 2)}</b><small>${by('input').length} input records</small></div>
+    <a class="stat" href="#/budget" style="text-decoration:none;color:inherit"><small>💸 Costs</small><b>$${fmt(costs, 2)}</b><small>inputs bought + expenses · open the budget</small></a>
     <div class="stat"><small>🛡️ Sprays</small><b>${sprays.length}</b><small>${activePhi(gh).length} PHI running now</small></div>
     <div class="stat"><small>✅ Tasks done</small><b>${expected ? Math.round(done / expected * 100) + '%' : '–'}</b><small>${done} of ${expected} planned</small></div>
     <div class="stat"><small>🌿 Germination (latest)</small><b>${germ ? germ.data.grid.rate + '%' : '–'}</b><small>${germ ? esc(germ.date + ' · ' + germ.gh) : 'no count yet'}</small></div>
@@ -1276,6 +1280,145 @@ function barChart(labels, values, cls) {
   });
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Bar chart"><text x="0" y="12">${fmt(max)}</text><line x1="${pad}" y1="${H - 18}" x2="${W}" y2="${H - 18}" stroke="#ccc"/>${bars}</svg>`;
 }
+/* ---------- BUDGET: costs, sales and profit per season and per greenhouse ---------- */
+// A record for "Both greenhouses (shared)" counts in full for all greenhouses together, and in equal parts per greenhouse.
+function ghShare(r, gh) {
+  if (gh === 'all') return 1;
+  if (!r.gh || r.gh === 'All') return 1 / Math.max(1, S.settings.greenhouses.length);
+  return r.gh === gh ? 1 : 0;
+}
+// Seasons = the supervisor's budget plans, grouped by season name (one plan per greenhouse, or one shared plan).
+function budgetSeasons() {
+  const by = {};
+  records().filter(r => r.type === 'budget' && r.data.season && r.data.start && r.data.end).forEach(p => {
+    const k = String(p.data.season).trim();
+    const s = by[k] = by[k] || { name: k, start: p.data.start, end: p.data.end, plans: [] };
+    s.plans.push(p);
+    if (p.data.start < s.start) s.start = p.data.start;
+    if (p.data.end > s.end) s.end = p.data.end;
+  });
+  return Object.values(by).sort((a, b) => b.start.localeCompare(a.start));
+}
+// Money that left the farm: inputs bought (with a cost) and expenses.
+const costOf = r => r.type === 'expense' ? (num(r.data.cost) || 0) : r.type === 'input' && r.data.movement === 'Bought / received' ? (num(r.data.cost) || 0) : 0;
+function costLine(r) {
+  const line = BUDGET_LINES.find(b => (r.type === 'input' ? b.input : b.expense).includes(r.data.category || ''));
+  return line ? line.key : 'other';
+}
+// Income = sales paid by EVC Plus or cash (not sadaqo or waste).
+const isPaidSale = r => !r.data.mode || r.data.mode === 'EVC Plus' || r.data.mode === 'Cash';
+const money = n => n == null ? '–' : (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString(I18N.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function budgetData() {
+  const seasons = budgetSeasons();
+  if (!S.budSeason || (S.budSeason.startsWith('plan:') && !seasons.some(s => 'plan:' + s.name === S.budSeason))) {
+    const now = seasons.find(s => s.start <= today() && s.end >= today()) || seasons[0];
+    S.budSeason = now ? 'plan:' + now.name : 'p:season';
+  }
+  const season = seasons.find(s => 'plan:' + s.name === S.budSeason) || null;
+  const [from, to] = season ? [season.start, season.end] : periodRange(S.budSeason.slice(2));
+  const gh = S.budGh || 'all';
+  const share = r => ghShare(r, gh);
+  const inP = r => r.date >= from && r.date <= to && share(r) > 0;
+  const sumW = (list, f) => list.reduce((a, r) => a + (Number(f(r)) || 0) * share(r), 0);
+  const costs = records().filter(r => (r.type === 'input' || r.type === 'expense') && inP(r) && costOf(r) > 0);
+  const plans = season ? season.plans.filter(p => share(p) > 0) : [];
+  const lines = BUDGET_LINES.map(b => {
+    const spent = sumW(costs.filter(r => costLine(r) === b.key), costOf);
+    const planned = plans.length ? sumW(plans, p => p.data[b.plan]) : null;
+    return { ...b, spent, planned };
+  });
+  const sales = records().filter(r => r.type === 'sale' && inP(r));
+  const paid = sales.filter(isPaidSale);
+  const harv = records().filter(r => r.type === 'harvest' && inP(r));
+  const d = {
+    seasons, season, from, to, gh, costs, plans, lines,
+    spent: lines.reduce((a, l) => a + l.spent, 0),
+    planned: plans.length ? lines.reduce((a, l) => a + (l.planned || 0), 0) : null,
+    income: sumW(paid, r => (Number(r.data.kg) || 0) * (Number(r.data.price) || 0)),
+    soldKg: sumW(paid, r => r.data.kg),
+    sadaqoKg: sumW(sales.filter(r => r.data.mode === 'Sadaqo (donated)'), r => r.data.kg),
+    wastedKg: sumW(sales.filter(r => r.data.mode === 'Wasted'), r => r.data.kg),
+    harvKg: sumW(harv, r => r.data.kg),
+    rejectedKg: sumW(harv, r => r.data.rejected),
+    expKg: plans.length ? sumW(plans, p => p.data.expKg) : null,
+    expIncome: plans.length ? sumW(plans, p => (Number(p.data.expKg) || 0) * (Number(p.data.expPrice) || 0)) : null
+  };
+  d.profit = d.income - d.spent;
+  d.plannedProfit = d.planned == null ? null : d.expIncome - d.planned;
+  // Month by month.
+  const months = {};
+  costs.forEach(r => { const m = r.date.slice(0, 7); (months[m] = months[m] || { cost: 0, income: 0 }).cost += costOf(r) * share(r); });
+  paid.forEach(r => { const m = r.date.slice(0, 7); (months[m] = months[m] || { cost: 0, income: 0 }).income += (Number(r.data.kg) || 0) * (Number(r.data.price) || 0) * share(r); });
+  d.months = Object.keys(months).sort().map(m => ({ m, ...months[m] }));
+  return d;
+}
+function renderBudget() {
+  const d = budgetData();
+  const meter = (spent, planned) => planned ? `<div class="meter ${spent > planned ? 'over' : ''}"><span style="width:${Math.min(100, Math.round(spent / planned * 100))}%"></span></div>` : '';
+  const left = (planned, spent) => planned == null ? '–' : `<span style="color:${planned - spent < 0 ? 'var(--bad)' : 'var(--green2)'}">${money(planned - spent)}</span>`;
+  const seasonChips = d.seasons.map(s => [`plan:${s.name}`, `📋 ${s.name}`]).concat([['p:month', 'Last 30 days'], ['p:season', 'Last 120 days'], ['p:all', 'All time']]);
+  const monthName = m => parseYmd(m + '-01').toLocaleDateString(I18N.locale, { month: 'short', year: 'numeric' });
+  return `
+  <div class="row"><h1>💵 Budget <small>costs, sales and profit</small></h1><span class="spacer"></span><a class="btn small noprint" href="#/reports">📊 Reports</a></div>
+  <div class="filters noprint">${seasonChips.map(([k, l]) => `<button class="chip ${S.budSeason === k ? 'on' : ''}" data-action="bud-season" data-s="${esc(k)}">${esc(l)}</button>`).join('')}</div>
+  <div class="filters noprint">${['all', ...S.settings.greenhouses].map(g => `<button class="chip ${d.gh === g ? 'on' : ''}" data-action="bud-gh" data-gh="${esc(g)}">${g === 'all' ? 'All greenhouses' : esc(g)}</button>`).join('')}</div>
+  <p class="muted">${d.season ? '📋 ' + esc(d.season.name) + ' · ' : ''}${esc(d.from < '2000' ? 'All time' : niceDate(d.from) + ' → ' + niceDate(d.to))} · ${esc(d.gh === 'all' ? 'All greenhouses' : d.gh)}</p>
+  ${d.season ? '' : `<div class="alert info row">📋 <span>No budget plan for this season yet.</span><span class="spacer"></span><a class="btn small primary" href="#/new/budget">Plan a season budget</a></div>`}
+  <div class="stats">
+    <div class="stat"><small>💰 Income</small><b>${money(d.income)}</b><small>${fmt(d.soldKg)} kg${d.expIncome != null ? ' · expected ' + money(d.expIncome) : ''}</small></div>
+    <div class="stat"><small>💸 Costs</small><b>${money(d.spent)}</b><small>${d.planned != null ? 'planned ' + money(d.planned) : d.costs.length + ' records'}</small></div>
+    <div class="stat"><small>${d.profit < 0 ? '📉 Loss' : '📈 Profit'}</small><b style="color:${d.profit < 0 ? 'var(--bad)' : 'var(--green2)'}">${money(d.profit)}</b><small>${d.plannedProfit != null ? 'planned ' + money(d.plannedProfit) : 'income − costs'}</small></div>
+    <div class="stat"><small>🥒 Cost per kg harvested</small><b>${d.harvKg ? money(d.spent / d.harvKg) : '–'}</b><small>${fmt(d.harvKg)} kg harvested</small></div>
+    <div class="stat"><small>⚖️ Break-even price</small><b>${d.soldKg ? money(d.spent / d.soldKg) : '–'}</b><small>per kg sold · now ${d.soldKg ? money(d.income / d.soldKg) : '–'}</small></div>
+  </div>
+  <h2>Costs by budget line</h2>
+  <div class="card scrollx"><table class="data budget">
+    <tr><th>Line</th><th>Planned</th><th>Spent</th><th>Left</th></tr>
+    ${d.lines.map(l => `<tr><td>${esc(l.label)}${meter(l.spent, l.planned)}</td><td>${money(l.planned)}</td><td>${money(l.spent)}</td><td>${left(l.planned, l.spent)}</td></tr>`).join('')}
+    <tr class="total"><td>Total${meter(d.spent, d.planned)}</td><td>${money(d.planned)}</td><td>${money(d.spent)}</td><td>${left(d.planned, d.spent)}</td></tr>
+  </table></div>
+  <h2>Income and harvest</h2>
+  <div class="card scrollx"><table class="data">
+    <tr><th></th><th>Expected</th><th>Actual</th></tr>
+    <tr><td>Income</td><td>${money(d.expIncome)}</td><td>${money(d.income)}</td></tr>
+    <tr><td>Sold (kg)</td><td>${d.expKg == null ? '–' : fmt(d.expKg)}</td><td>${fmt(d.soldKg)}</td></tr>
+    <tr><td>Average price (US$/kg)</td><td>${d.expKg ? money(d.expIncome / d.expKg) : '–'}</td><td>${d.soldKg ? money(d.income / d.soldKg) : '–'}</td></tr>
+    <tr><td>Harvested</td><td></td><td>${fmt(d.harvKg)} kg</td></tr>
+    <tr><td>Harvest rejected (kg)</td><td></td><td>${fmt(d.rejectedKg)}</td></tr>
+    <tr><td>Given away (sadaqo, kg)</td><td></td><td>${fmt(d.sadaqoKg)}</td></tr>
+    <tr><td>Wasted (kg)</td><td></td><td>${fmt(d.wastedKg)}</td></tr>
+  </table></div>
+  ${d.months.length ? `<h2>By month</h2><div class="card scrollx"><table class="data"><tr><th>Month</th><th>Income</th><th>Costs</th><th>Profit</th></tr>
+    ${d.months.map(x => `<tr><td>${esc(monthName(x.m))}</td><td>${money(x.income)}</td><td>${money(x.cost)}</td><td style="color:${x.income - x.cost < 0 ? 'var(--bad)' : 'var(--green2)'}">${money(x.income - x.cost)}</td></tr>`).join('')}</table></div>` : ''}
+  <h2>Latest costs <small>${d.costs.length}</small></h2>
+  ${d.costs.length ? `<ul class="list">${d.costs.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30).map(recordRow).join('')}</ul>` : '<p class="muted">No costs recorded in this period.</p>'}
+  ${d.plans.length ? `<h2>Season budget plan</h2><ul class="list">${d.plans.map(recordRow).join('')}</ul>` : ''}
+  <div class="actions noprint">
+    <a class="btn primary" href="#/new/expense">💸 Add expense</a>
+    <a class="btn" href="#/new/input">📦 Add input bought</a>
+    <a class="btn" href="#/new/budget">📋 Plan a season budget</a>
+    <button class="btn" data-action="print">🖨 Print / save as PDF</button>
+    <button class="btn" data-action="export-budget">⬇ Budget (CSV)</button>
+  </div>
+  <p class="hint">Costs = 📦 inputs bought (with a cost) + 💸 expenses. Income = sales paid by EVC Plus or cash; sadaqo and waste are counted in kg only. A cost, sale or plan for "Both greenhouses (shared)" is split equally when one greenhouse is chosen. Interns record expenses and inputs; only supervisors see this page.</p>`;
+}
+function exportBudget() {
+  const d = budgetData();
+  const q = v => { const s = String(v ?? ''); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const n2 = v => v == null ? '' : (Math.round(v * 100) / 100).toFixed(2);
+  const rows = [['SNU Greenhouse budget', d.season ? d.season.name : '', d.from + ' to ' + d.to, d.gh === 'all' ? 'All greenhouses' : d.gh], [],
+    ['Line', 'Planned (US$)', 'Spent (US$)', 'Left (US$)']];
+  d.lines.forEach(l => rows.push([l.label, n2(l.planned), n2(l.spent), l.planned == null ? '' : n2(l.planned - l.spent)]));
+  rows.push(['Total', n2(d.planned), n2(d.spent), d.planned == null ? '' : n2(d.planned - d.spent)], [],
+    ['', 'Expected', 'Actual'], ['Income (US$)', n2(d.expIncome), n2(d.income)], ['Sold (kg)', d.expKg ?? '', n2(d.soldKg)],
+    ['Profit (US$)', n2(d.plannedProfit), n2(d.profit)], ['Harvested (kg)', '', n2(d.harvKg)], ['Given away, sadaqo (kg)', '', n2(d.sadaqoKg)], ['Wasted (kg)', '', n2(d.wastedKg)], [],
+    ['Month', 'Income (US$)', 'Costs (US$)', 'Profit (US$)']);
+  d.months.forEach(x => rows.push([x.m, n2(x.income), n2(x.cost), n2(x.income - x.cost)]));
+  rows.push([], ['Date', 'Greenhouse', 'Type', 'Category', 'What', 'US$', 'Share counted', 'Recorded by']);
+  d.costs.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(r => rows.push([r.date, r.gh, (TYPE_BY_KEY[r.type] || {}).label, r.data.category || '', r.data.item || '', n2(costOf(r)), n2(costOf(r) * ghShare(r, d.gh)), r.by]));
+  download(`snu-greenhouse-budget-${today()}.csv`, '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
+}
+
 function exportCsv() {
   const recs = records().sort((a, b) => a.date.localeCompare(b.date));
   if (!recs.length) { toast('No records to export'); return; }
@@ -1302,6 +1445,12 @@ function download(name, text, mime) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+/* English / Somali buttons (the names stay as they are in both languages). */
+function langSwitch() {
+  const b = (l, label) => `<button type="button" class="chip ${I18N.lang === l ? 'on' : ''}" data-action="set-lang" data-l="${l}" aria-pressed="${I18N.lang === l}">${label}</button>`;
+  return `<div class="langbar noprint" data-notr><span aria-hidden="true">🌐</span>${b('en', 'English')}${b('so', 'Soomaali')}</div>`;
+}
+
 /* ---------- ACCOUNT (everyone) ---------- */
 function accountCard() {
   const s = S.settings;
@@ -1310,6 +1459,7 @@ function accountCard() {
     <div class="row">${avatarHtml(s.user, s.photo, 'big')}<div><b>${esc(s.user)}</b><br><small>Username: ${esc(s.username)} · ${roleLabel()}</small>
       <br><small>${s.expires ? 'Access until ' + esc(niceDate(s.expires)) : 'No end date'}</small></div>
     <span class="spacer"></span><button class="btn small danger" data-action="logout">Log out</button></div>
+    <div class="row" style="margin-top:.6rem"><b>Language</b>${langSwitch()}</div>
     <details style="margin-top:.8rem"><summary>✏️ Edit my profile (name and photo)</summary>
       <form data-form="profile" style="margin-top:.6rem">
         <div class="row">${avatarHtml(s.user, s.photo, 'big" data-avatar-prev="1')}
@@ -1407,6 +1557,7 @@ function renderAdmin() {
     <p class="muted">Only supervisors see these. The full data is always in the Google Sheet owned by the project account.</p>
     <div class="actions">
       <a class="btn" href="#/reports">📊 Reports</a>
+      <a class="btn" href="#/budget">💵 Budget</a>
       <button class="btn" data-action="export-csv">⬇ Records (Excel CSV)</button>
       <button class="btn" data-action="backup">⬇ Full backup</button>
       <label class="btn">⬆ Restore backup<input type="file" accept=".json,application/json" data-action="restore" hidden></label>
@@ -1674,18 +1825,19 @@ async function connectCalendar(reset) {
 function renderHelp() {
   const open = (new URLSearchParams(location.hash.split('?')[1] || '')).get('s');
   const sec = (id, title, body) => `<details class="card help" ${open === id || (!open && id === 'start') ? 'open' : ''} id="h-${id}"><summary><b>${title}</b></summary><div class="helpbody">${body}</div></details>`;
-  const types = RECORD_TYPES.map(t => `<li><b>${t.icon} ${esc(t.label)}</b> — ${esc(t.help || '')}</li>`).join('');
+  const types = RECORD_TYPES.filter(t => !t.supOnly || isSup()).map(t => `<li><b>${t.icon} ${esc(t.label)}</b> — ${esc(t.help || '')}</li>`).join('');
+  const so = I18N.lang === 'so';   // Somali: the main sections have their own Somali text (SO_GUIDE in js/i18n.js)
   return `
-  <h1>How to use the app</h1>
-  <p class="muted">SNU Greenhouse farm record book. One rule: <b>record it on the same day</b>, right after you do the work.</p>
-  ${sec('start', '1. First time on a new phone', `<ol>
+  <div class="row"><h1>How to use the app</h1><span class="spacer"></span>${langSwitch()}</div>
+  ${so ? SO_GUIDE.intro : '<p class="muted">SNU Greenhouse farm record book. One rule: <b>record it on the same day</b>, right after you do the work.</p>'}
+  ${sec('start', '1. First time on a new phone', so ? SO_GUIDE.start : `<ol>
     <li>Open the <b>setup link</b> your supervisor sent (WhatsApp/Telegram).</li>
     <li>Log in with <b>your own</b> username and password. Never use someone else's login — every record shows who made it.</li>
     <li><b>Install the app</b> on your phone: <a class="btn small primary" href="#/install">📲 Show me how</a><br>Android: Chrome <b>⋮ → Install app</b>. iPhone: Safari <b>Share → Add to Home Screen</b>. Then always open it from the <b>SNU Records</b> icon.</li>
     <li>Go to <b>📅 Tasks → 📅 Connect my calendar</b> (Google Calendar or iPhone). Every morning at 6:30 it shows your farm plan and rings before each of your tasks. Also tap <b>🔔 Turn on app reminders</b>.</li>
     <li>Add your photo: <b>⚙️ → ✏️ Edit my profile</b>.</li>
     <li>You need internet to log in the first time. After that the app works with no internet.</li></ol>`)}
-  ${sec('daily', '2. Every day', `<ol>
+  ${sec('daily', '2. Every day', so ? SO_GUIDE.daily : `<ol>
     <li>Open the app. <b>🏠 Today</b> shows <b>your</b> tasks under the three work sessions — 🌅 <b>Morning 7–9 AM</b>, ☀️ <b>Noon 12–1 PM</b>, 🌇 <b>Afternoon 4–6 PM</b> — and any warnings (e.g. do-not-harvest after a spray). Tap <b>👥 Whole team</b> to see everyone's tasks.</li>
     <li>Look at the <b>💧 irrigation advice</b>: how much water the crop needs today, worked out from the weather.</li>
     <li>Do the task → tap <b>Record</b> next to it → check the values → <b>💾 Save</b>. The task gets a ✓.</li>
@@ -1736,20 +1888,20 @@ function renderHelp() {
     <li>Minutes = litres ÷ (${S.settings.emitters} emitters × ${S.settings.flow} L/h) × 60.</li></ul>
     <p>It is a guide: always check the soil and the plants. The supervisor decides.</p>
     <p><b>VPD</b> (vapour pressure deficit, kPa) tells how dry the air feels to the plant. Read the <b>temperature and humidity together</b> in each session in the 🌡️ Climate form; the app works it out. Daytime guide for cucumber: 🟢 about 0.75–1.35 kPa good; 🟡 lower = humid (disease risk) or higher = dry; 🔴 below 0.4 = very humid, above 2.0 = very dry/hot.</p>`)}
-  ${sec('sync', '4. Internet and sync', `<p>Everything is saved on the phone first, then sent to the team Google Sheet.</p>
+  ${sec('sync', '4. Internet and sync', so ? SO_GUIDE.sync : `<p>Everything is saved on the phone first, then sent to the team Google Sheet.</p>
     <table class="data"><tr><th>Top bar</th><th>Meaning</th></tr>
     <tr><td>✔ Synced</td><td>Everything is in the team sheet.</td></tr>
     <tr><td>⟳ 3 to sync</td><td>Sending in a moment.</td></tr>
     <tr><td>📶 No signal · 3 waiting</td><td>Saved on your phone. Sent automatically when internet returns.</td></tr>
     <tr><td>🔒 Not logged in</td><td>Log in again (password changed or session ended).</td></tr></table>
     <p>Tap the top bar to sync now. An <span style="color:#ffb300">orange dot</span> on a record means it has not been sent yet. <b>Do not uninstall the app or log out while records are waiting.</b></p>`)}
-  ${sec('gap', '5. Safety and GAP rules', `<ul>
+  ${sec('gap', '5. Safety and GAP rules', so ? SO_GUIDE.gap : `<ul>
     <li>After a <b>🛡️ spray</b>, always enter the <b>PHI</b> (pre-harvest interval, days) from the product label. Everyone then sees <i>"Do not harvest before …"</i>.</li>
     <li>The <b>🥒 Harvest</b> form turns red if it is not yet safe. Do not harvest — tell your supervisor.</li>
     <li>Protective clothing is a must for every spray and fertilizer job. Record it honestly.</li>
     <li>Record every visitor in the <b>🪪 Visitor log</b> and explain the hygiene rules.</li>
     <li>Fill the irrigation record for <b>every session</b> (morning, noon, afternoon).</li></ul>`)}
-  ${sec('fix', '6. Mistakes and changes', `<ul>
+  ${sec('fix', '6. Mistakes and changes', so ? SO_GUIDE.fix : `<ul>
     <li>Open the record in <b>📒 Records</b> → <b>✏️ Edit</b> or <b>🗑 Delete</b>. You can change only <b>your own</b> records; ask the supervisor for others.</li>
     <li><b>⧉ Same again</b> copies a record — handy for the next irrigation session.</li>
     <li>Deleted records stay in the Google Sheet marked DELETED, so nothing is lost by accident.</li>
@@ -1773,6 +1925,8 @@ function renderHelp() {
     <li><b>Plan the season:</b> 📅 Tasks → 🌱 Load season plan (from the Spring 2026 plans), then edit or pause tasks; assign tasks to interns by name.</li>
     <li><b>Farm settings</b> (greenhouses, emitters, flow, reminder time) are sent to every phone.</li>
     <li><b>Reports:</b> 📊 water, harvest, sales, sprays, task completion; print to PDF or export to Excel.</li>
+    <li><b>Budget:</b> 📊 Reports → 💵 Budget. Plan each season (📋 Plan a season budget: planned costs per line, expected kg and price), then see planned against spent, income, profit, cost per kg and the break-even price, per greenhouse. Interns record 💸 Expenses and 📦 Inputs bought; costs for both greenhouses can be saved as "Both greenhouses (shared)".</li>
+    <li><b>Language:</b> each person chooses English or Somali in ⚙️ (or on the login screen). Records and the Google Sheet stay in English.</li>
     <li><b>Google Sheet:</b> one tab per record type. Do not edit the <i>_data</i> or <i>Users</i> tabs by hand. Menu 🌱 SNU Records → morning report e-mails, Telegram reminders, emergency password reset.</li>
     <li>You can correct any intern's record; the record then shows "Changed by" with your name.</li></ul>`) : ''}
   ${contactHtml()}
@@ -1885,6 +2039,10 @@ document.addEventListener('click', async e => {
     case 'type-filter': S.recFilter.type = el.dataset.type; history.replaceState(null, '', '#/records'); route(); break;
     case 'rep-period': S.repPeriod = el.dataset.p; route(); break;
     case 'rep-gh': S.repGh = el.dataset.gh; route(); break;
+    case 'bud-season': S.budSeason = el.dataset.s; route(); break;
+    case 'bud-gh': S.budGh = el.dataset.gh; route(); break;
+    case 'export-budget': if (isSup()) exportBudget(); break;
+    case 'set-lang': I18N.set(el.dataset.l); break;
     case 'sched-day': S.schedDay = el.dataset.day; route(); break;
     case 'cancel-form': history.length > 1 ? history.back() : (location.hash = '#/today'); break;
     case 'use-estimate': { const f = $('form[data-form="record"]'); f.elements.litres.value = el.dataset.val; break; }
