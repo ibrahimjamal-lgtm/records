@@ -118,6 +118,91 @@ const COMPANIES = [
     src: 'https://altajubaagro.com/contacts/'
   },
   {
+    name: 'Gaalooge Agro Business Enterprise',
+    cats: ['seeds', 'machinery', 'research'],
+    offers: 'Certified seed (vegetables, legumes, cereals, fodder; SARIS certified), Case IH tractors and farm machinery, livestock, training and advice.',
+    address: 'Buula-xuubey, Wadajir District.',
+    phones: ['+252611594256', '+252610555029'],
+    email: 'info@gaalooge.com', web: 'https://www.gaalooge.com', fb: 'https://www.facebook.com/profile.php?id=100075295545219',
+    checked: 'Dec 2026', active: 'Website updated 2025', note: 'The second number is from a business listing.',
+    src: 'https://www.gaalooge.com/'
+  },
+  {
+    name: 'Alma Agro Limited',
+    cats: ['inputs', 'research'],
+    offers: 'Organic fertilizers, crop and poultry farming, value-added products, research and training centre.',
+    address: 'Mogadishu (head office; district not shown).',
+    phones: ['+252615888160', '+252615501450'],
+    email: 'info@almaagro.so', web: 'https://www.almaagro.so',
+    checked: 'Dec 2026', active: 'Website © 2026',
+    src: 'https://almaagro.so/'
+  },
+  {
+    name: 'Salah Agro',
+    cats: ['inputs', 'buyers'],
+    offers: 'Agricultural production and supply.',
+    address: 'KM4, Makka Al-Mukarama Street.',
+    phones: ['+252618936643'],
+    checked: 'Dec 2026', note: 'Business listing only — its old website no longer works. Call first.',
+    src: 'https://worldagriculturedirectory.com/salah-agro/'
+  },
+  {
+    name: 'Dalbile Agricultural Services',
+    cats: ['inputs', 'research'],
+    offers: 'Agricultural services.',
+    address: 'Jidka Tarabuunka.',
+    phones: ['+252613055060'],
+    fb: 'https://www.facebook.com/Dalbilecompany/',
+    checked: 'Dec 2026', note: 'Business listing only — ask what they offer.',
+    src: 'https://worldagriculturedirectory.com/dalbile-agricultural-services/'
+  },
+  {
+    name: 'Khairat Tech Farm Solution',
+    cats: ['greenhouse', 'research'],
+    offers: 'Farm technology services.',
+    address: 'Jaale Siyaad Road.',
+    phones: ['+252616286401'],
+    checked: 'Dec 2026', note: 'Business listing only — ask what they offer.',
+    src: 'https://worldagriculturedirectory.com/khairat-tech-farm-solution/'
+  },
+  {
+    name: 'Hecter Agri Tech',
+    cats: ['greenhouse', 'research'],
+    offers: 'Agricultural technology services.',
+    address: 'Taleh area.',
+    phones: ['+252615324817'],
+    web: 'https://hecteragritech.com/',
+    checked: 'Dec 2026', note: 'Listing from Mar 2025; the website shows little detail — call to ask.',
+    src: 'https://worldagriculturedirectory.com/hecter-agri-tech/'
+  },
+  {
+    name: 'Tacabcare',
+    cats: ['inputs', 'research'],
+    offers: 'Agricultural services.',
+    address: 'Makka Al-Mukarama Street.',
+    phones: ['+252613338666'],
+    checked: 'Dec 2026', note: 'Business listing (Feb 2026) — ask what they offer.',
+    src: 'https://worldagriculturedirectory.com/tacabcare/'
+  },
+  {
+    name: 'Shabelle Agricultural Training & Consultancy Centre',
+    cats: ['research'],
+    offers: 'Agricultural training and consultancy.',
+    address: 'Liberia Road.',
+    phones: ['+252617969658'],
+    checked: 'Dec 2026', note: 'Business listing only.',
+    src: 'https://worldagriculturedirectory.com/shabelle-agricultural-training-consultancy-centre/'
+  },
+  {
+    name: 'Hodan Agro Company',
+    cats: ['inputs'],
+    offers: 'Agricultural services.',
+    address: 'Mogadishu (exact place not shown).',
+    phones: ['+252618962642'],
+    checked: 'Dec 2026', note: 'Business listing only (Aug 2024) — ask the address and what they sell.',
+    src: 'https://worldagriculturedirectory.com/hodan-agro-company/'
+  },
+  {
     name: 'Vetagro Africa Ltd',
     cats: ['vet', 'inputs'],
     offers: 'Veterinary care and agriculture services and products.',

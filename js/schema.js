@@ -343,6 +343,31 @@ const RECORD_TYPES = [
     summary: r => r.title || ''
   },
   {
+    key: 'mprice', label: 'Market price', icon: '🏷️', color: '#00838f', shared: true,
+    help: 'A price you saw or asked at a market (or got for our own produce). Log it every week so the team can see the trend.',
+    fields: [
+      { k: 'crop', l: 'Crop', t: 'select', o: MARKET_CROPS, req: true },
+      { k: 'market', l: 'Market', t: 'select', o: MARKET_PLACES, req: true },
+      { k: 'price', l: 'Price', t: 'number', req: true, step: '0.01', min: 0 },
+      { k: 'currency', l: 'Currency', t: 'select', o: ['USD', 'SOS'], def: 'USD', req: true },
+      { k: 'unit', l: 'Per', t: 'select', o: ['kg', 'box / carton', 'piece', 'sack'], def: 'kg', req: true },
+      { k: 'pricetype', l: 'Price type', t: 'select', o: ['Retail (shop / market stall)', 'Wholesale (trader)', 'Farm gate (what we got)'], def: 'Retail (shop / market stall)' },
+      { k: 'note', l: 'Note', t: 'text', ph: 'e.g. quality, size, very few cucumbers in the market' }
+    ],
+    summary: r => `${r.crop || ''} — ${r.price ?? ''} ${r.currency || ''}/${r.unit || 'kg'} at ${r.market || ''}`
+  },
+  {
+    key: 'resource', label: 'Resource / training link', icon: '🎓', color: '#5e35b1', shared: true, supOnly: true,
+    help: 'A manual, training, video or paper for the team\'s 🎓 Resources page.',
+    fields: [
+      { k: 'title', l: 'Title', t: 'text', req: true },
+      { k: 'kind', l: 'Kind', t: 'select', o: ['Training material', 'Published paper', 'Manual / guideline', 'Video', 'Other'], req: true },
+      { k: 'url', l: 'Link (web address)', t: 'text', ph: 'https://…' },
+      { k: 'note', l: 'What it is about', t: 'textarea' }
+    ],
+    summary: r => (r.title || '') + (r.kind ? ' — ' + r.kind : '')
+  },
+  {
     key: 'company', label: 'Agri company', icon: '🏢', color: '#00695c', shared: true, supOnly: true,
     help: 'A supplier, buyer or service in Mogadishu for the team\'s 🏢 Agri companies list.',
     fields: [

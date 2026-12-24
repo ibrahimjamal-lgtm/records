@@ -1,7 +1,7 @@
 ﻿/* SNU Greenhouse Farm Records — user interface.
    Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
 
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.8.0';
 // Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
 const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
 const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
@@ -237,8 +237,10 @@ function route() {
   $('.bottomnav').style.display = S.settings.token ? '' : 'none';
   $$('.bottomnav a').forEach(a => a.classList.toggle('active', a.dataset.nav === parts[0] || (parts[0] === 'budget' && a.dataset.nav === 'reports') || (parts[0] === '' && a.dataset.nav === 'today')));
   updateGearBadge();
+  applyTheme();
+  document.body.dataset.sec = SECTION_OF[parts[0]] || 'farm';
   const view = $('#view');
-  if (!S.settings.token && !['help', 'install', 'forgot', 'learn', 'pests'].includes(parts[0])) { view.innerHTML = renderLogin(); window.scrollTo(0, 0); return; }
+  if (!S.settings.token && !['help', 'install', 'forgot', 'learn', 'pests', 'resources'].includes(parts[0])) { document.body.dataset.sec = 'farm'; view.innerHTML = renderLogin() + footerHtml(); window.scrollTo(0, 0); return; }
   let html;
   switch (parts[0]) {
     case 'records': html = renderRecords(); break;
@@ -263,9 +265,11 @@ function route() {
     case 'pests': html = renderPests(); break;
     case 'learn': html = renderLearn(parts[1]); break;
     case 'companies': html = renderCompanies(); break;
+    case 'resources': html = renderResources(); break;
+    case 'market': html = renderMarket(); break;
     default: html = renderToday();
   }
-  view.innerHTML = html;
+  view.innerHTML = html + footerHtml();
   if (parts[0] === 'new' && parts[1] || parts[0] === 'edit') afterFormRender();
   if (parts[0] === 'task' && $('form[data-form="task"]')) syncRepeatFields($('form[data-form="task"]'));
   if (parts[0] === 'settings' && isMain()) { loadUsers(); loadSecurity(); loadAiStatus(); }
@@ -518,31 +522,64 @@ function renderToday() {
   }
   if (!S.settings.notify && 'Notification' in window && tasks().length) alerts += `<div class="alert info row">🔔 Turn on reminders for your tasks. <span class="spacer"></span><button class="btn small" data-action="enable-notify">Turn on</button></div>`;
 
+  const pct = todays.length ? Math.round(doneCount / todays.length * 100) : 0;
+  const tool = (href, icon, label, sub) => `<a class="tool" href="${href}"><span>${icon}</span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</a>`;
   return `
-  <div class="row"><a href="#/settings" title="My profile">${avatarHtml(S.settings.user, S.settings.photo, 'big')}</a><div><h1>${greet}, ${esc((S.settings.user || '').split(' ')[0])}</h1>
-  <small>${esc(new Date().toLocaleDateString(I18N.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · ${roleLabel()}</small></div>
-  <span class="spacer"></span>${isSup() || isLeader() ? '<a class="btn small" href="#/team">👥 Team</a>' : ''}</div>
+  <div class="hero">
+    <a href="#/settings" title="My profile">${avatarHtml(S.settings.user, S.settings.photo, 'big')}</a>
+    <div class="hero-t"><h1>${greet}, ${esc((S.settings.user || '').split(' ')[0])}</h1>
+    <small>${esc(new Date().toLocaleDateString(I18N.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} · ${roleLabel()}</small></div>
+    ${isSup() || isLeader() ? '<a class="btn small" href="#/team">👥 Team</a>' : ''}
+  </div>
   ${ghFilter(gh, 'today')}
   ${installBanner('today')}
   ${alerts}
-  <div id="wxBox"></div>
-  <div id="waterBox"></div>
-  <div class="row"><h2 style="margin-right:auto">Today's farm plan <small>${doneCount}/${todays.length} done</small></h2>
-    ${canPlan() ? '<a class="btn small primary" href="#/task/new">＋ Assign a task</a>' : ''}</div>
-  <div class="filters">
-    <button class="chip ${scope === 'mine' ? 'on' : ''}" data-action="task-scope" data-s="mine">👤 My tasks (${myToday.length})</button>
-    <button class="chip ${scope === 'all' ? 'on' : ''}" data-action="task-scope" data-s="all">👥 Whole team (${allToday.length})</button>
-  </div>
-  ${todays.length ? sessionGroups(todays, day) :
-    (isSup() ? `<div class="card muted">No tasks today. <a href="#/task/new">Plan a task</a> or <a href="#/template">load the season plan</a>.</div>`
-      : `<div class="card muted">No tasks ${scope === 'mine' ? 'for you ' : ''}today. ${canPlan() ? 'Tap ＋ Assign a task to plan the team\'s work.' : 'The supervisor and the intern leader plan the tasks'} — you can still record any work with ＋.</div>`)}
-  ${missed.length ? `<h2>Not done yesterday <small>${missed.length}</small></h2><ul class="list">${missed.map(t => taskRow(t, yday)).join('')}</ul>` : ''}
-  <h2>Quick record</h2>
-  ${tilesHtml()}
-  <h2>Tools</h2>
-  <div class="tools"><a class="tool" href="#/photos"><span>📷</span><b>Photo report</b></a><a class="tool" href="#/pests"><span>🐛</span><b>Pest & disease helper</b></a><a class="tool" href="#/learn"><span>📚</span><b>Reading corner</b></a><a class="tool" href="#/companies"><span>🏢</span><b>Agri companies</b></a></div>
-  <h2>Recorded today <small>${todayRecs.length}</small></h2>
-  ${todayRecs.length ? `<ul class="list">${todayRecs.sort((a, b) => b.createdAt - a.createdAt).map(recordRow).join('')}</ul>` : '<p class="muted">Nothing recorded yet today.</p>'}`;
+
+  <section class="block" data-b="farm">
+    <div class="bhead"><span>🌤️</span><h2>Today at the farm</h2></div>
+    <div id="wxBox"><p class="muted">Loading the weather…</p></div>
+    <div id="waterBox"></div>
+  </section>
+
+  <section class="block" data-b="tasks">
+    <div class="bhead"><span>✅</span><h2>Today's tasks</h2><small class="bcount">${doneCount}/${todays.length} done</small>
+      ${canPlan() ? '<a class="btn small primary" href="#/task/new">＋ Assign</a>' : ''}</div>
+    ${todays.length ? `<div class="meter"><span style="width:${pct}%"></span></div>` : ''}
+    <div class="filters">
+      <button class="chip ${scope === 'mine' ? 'on' : ''}" data-action="task-scope" data-s="mine">👤 My tasks (${myToday.length})</button>
+      <button class="chip ${scope === 'all' ? 'on' : ''}" data-action="task-scope" data-s="all">👥 Whole team (${allToday.length})</button>
+    </div>
+    ${todays.length ? sessionGroups(todays, day) :
+      (isSup() ? `<p class="muted">No tasks today. <a href="#/task/new">Plan a task</a> or <a href="#/template">load the season plan</a>.</p>`
+        : `<p class="muted">No tasks ${scope === 'mine' ? 'for you ' : ''}today. ${canPlan() ? 'Tap ＋ Assign a task to plan the team\'s work.' : 'The supervisor and the intern leader plan the tasks'} — you can still record any work with ＋.</p>`)}
+    ${missed.length ? `<details class="more"><summary>⏰ Not done yesterday (${missed.length})</summary><ul class="list">${missed.map(t => taskRow(t, yday)).join('')}</ul></details>` : ''}
+  </section>
+
+  <section class="block" data-b="record">
+    <div class="bhead"><span>✍️</span><h2>Record work</h2><small class="bcount">${todayRecs.length} today</small></div>
+    ${tilesHtml(true)}
+    <details class="more"><summary>📒 Recorded today (${todayRecs.length})</summary>
+      ${todayRecs.length ? `<ul class="list">${todayRecs.sort((a, b) => b.createdAt - a.createdAt).map(recordRow).join('')}</ul>` : '<p class="muted">Nothing recorded yet today.</p>'}</details>
+  </section>
+
+  <section class="block" data-b="tools">
+    <div class="bhead"><span>🧰</span><h2>Tools & learning</h2></div>
+    <div class="tools">
+      ${tool('#/photos', '📷', 'Photo report', 'Photos & notes')}
+      ${tool('#/pests', '🐛', 'Pest & disease helper', '16 problems')}
+      ${tool('#/learn', '📚', 'Reading corner', 'Short lessons')}
+      ${tool('#/resources', '🎓', 'Resources', 'Training & our papers')}
+    </div>
+  </section>
+
+  <section class="block" data-b="market">
+    <div class="bhead"><span>🏪</span><h2>Market & partners</h2></div>
+    <div class="tools">
+      ${tool('#/market', '📈', 'Market prices', 'Mogadishu')}
+      ${tool('#/companies', '🏢', 'Agri companies', COMPANIES.length + ' in Mogadishu')}
+      ${isSup() ? tool('#/budget', '💵', 'Budget', 'Costs & income') : tool('#/new/mprice', '🏷️', 'Log a price', 'From the market')}
+    </div>
+  </section>`;
 }
 /* ---------- WEATHER (Open-Meteo, free, no key) ---------- */
 const WMO_TEXT = { 0: ['☀️', 'Clear'], 1: ['🌤️', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Cloudy'], 45: ['🌫️', 'Fog'], 48: ['🌫️', 'Fog'],
@@ -587,13 +624,18 @@ function wxCardHtml(wx) {
   const [ico, sky] = WMO_TEXT[d0.code] || ['🌡️', ''];
   const fmt = n => n == null ? '–' : Math.round(n);
   const adv = wxAdvice(d0);
-  return `<div class="card wx">
-    <div class="row"><span class="wxico">${ico}</span><div><b>${fmt(d0.tMin)}–${fmt(d0.tMax)} °C</b> · ${esc(sky)}<br>
-      <small>Humidity ${fmt(d0.rhMin)}–${fmt(d0.rhMax)}% · rain ${d0.rain ?? '–'} mm (${fmt(d0.rainProb)}%) · wind ${fmt(d0.wind)} km/h · ET₀ ${d0.et0 ?? '–'} mm</small></div></div>
-    ${adv.length ? `<ul class="wxadv">${adv.map(x => `<li>${x}</li>`).join('')}</ul>` : '<p class="muted" style="margin:.4rem 0 0">Normal day — follow the usual schedule.</p>'}
-    ${d1 ? `<p class="muted" style="margin:.4rem 0 0">Tomorrow: ${(WMO_TEXT[d1.code] || [''])[0]} ${fmt(d1.tMin)}–${fmt(d1.tMax)} °C, rain ${d1.rain ?? '–'} mm (${fmt(d1.rainProb)}%)</p>` : ''}
+  return `<div class="wxsum">
+    <span class="wxico">${ico}</span>
+    <div class="wxmain"><b class="wxtemp">${fmt(d0.tMin)}–${fmt(d0.tMax)} °C</b> <span>${esc(sky)}</span>
+      <div class="wxchips"><span class="mini">💧 ET₀ ${d0.et0 ?? '–'} mm</span><span class="mini">🌧️ ${fmt(d0.rainProb)}%</span><span class="mini">💨 ${fmt(d0.wind)} km/h</span></div></div>
+  </div>
+  ${adv.length ? `<p class="wxtip">${adv[0]}</p>` : '<p class="wxtip ok">✔ Normal day — follow the usual schedule.</p>'}
+  <details class="more"><summary>Read more</summary>
+    <p class="muted" style="margin:.3rem 0">Humidity ${fmt(d0.rhMin)}–${fmt(d0.rhMax)}% · rain ${d0.rain ?? '–'} mm · UV ${fmt(d0.uv)}</p>
+    ${adv.length > 1 ? `<ul class="wxadv">${adv.slice(1).map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
+    ${d1 ? `<p class="muted" style="margin:.3rem 0">Tomorrow: ${(WMO_TEXT[d1.code] || [''])[0]} ${fmt(d1.tMin)}–${fmt(d1.tMax)} °C, rain ${d1.rain ?? '–'} mm (${fmt(d1.rainProb)}%)</p>` : ''}
     <p class="wxcredit">Outside weather for ${esc(S.settings.place || 'the farm')} · <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>${Date.now() - wx.at > 3 * 3600000 ? ' · from ' + new Date(wx.at).toLocaleString() : ''}</p>
-  </div>`;
+  </details>`;
 }
 async function fillWeather() {
   const box = $('#wxBox');
@@ -605,7 +647,7 @@ async function fillWeather() {
     if (r) wx = { at: r.updatedAt, days: [{ day: r.date, tMax: r.data.tMax, tMin: r.data.tMin, rhMax: r.data.rhMax, rhMin: r.data.rhMin, rain: r.data.rain, rainProb: r.data.rainProb, wind: r.data.wind, et0: r.data.et0, uv: r.data.uv,
       code: Number(Object.keys(WMO_TEXT).find(k => WMO_TEXT[k][1] === r.data.sky)) }] };
   }
-  if ($('#wxBox')) $('#wxBox').innerHTML = wx ? wxCardHtml(wx) : '';
+  if ($('#wxBox')) $('#wxBox').innerHTML = wx ? wxCardHtml(wx) : '<p class="muted">🌤️ Weather not available right now (no internet).</p>';
   const d0 = wx && (wx.days.find(d => d.day === today()) || null);
   const et0 = d0 && d0.et0 != null ? d0.et0 : et0For(today());
   if ($('#waterBox')) $('#waterBox').innerHTML = waterCardHtml(today(), et0);
@@ -616,7 +658,15 @@ function waterCardHtml(day, et0) {
   const ghs = S.settings.greenhouses.filter(g => ghMatch(g, S.recFilter.gh));
   const climate = records().filter(r => r.type === 'climate' && r.date === day && ghMatch(r.gh, S.recFilter.gh) && r.data.vpd);
   const vpdLines = climate.map(r => `<li>🌡️ Inside ${esc(r.gh)}: ${esc(r.data.vpd)}</li>`).join('');
-  if (et0 == null) return vpdLines ? `<div class="card water"><b>Inside the greenhouse today</b><ul class="wxadv">${vpdLines}</ul></div>` : '';
+  if (et0 == null) return vpdLines ? `<div class="water"><b>Inside the greenhouse today</b><ul class="wxadv">${vpdLines}</ul></div>` : '';
+  const short = ghs.map(g => {
+    const n = waterNeed(g, day, et0);
+    if (!n.k.kc) return `<li><b>${esc(g)}</b> · <span class="muted">no crop yet</span></li>`;
+    const plan = plannedMinutes(g, day), done = appliedOn(g, day);
+    const need = Math.round(n.gross / 10) * 10, mins = Math.round(n.minutes);
+    const flag = !plan ? '' : plan / n.minutes > 1.25 ? ' 🟠' : plan / n.minutes < 0.8 ? ' 🔴' : ' 🟢';
+    return `<li><b>${esc(g)}</b> · ${esc(n.k.stage)} · <b>${need.toLocaleString()} L</b> ≈ <b>${mins} min</b>${flag}<br><small>Recorded so far: ${Math.round(done.litres).toLocaleString()} L</small></li>`;
+  }).join('');
   const rows = ghs.map(g => {
     const n = waterNeed(g, day, et0);
     if (!n.k.kc) return `<li><b>${esc(g)}</b>: no crop (sowing date is later).</li>`;
@@ -636,17 +686,34 @@ function waterCardHtml(day, et0) {
       ${fertNowHtml(g, day) ? `<br><small>${fertNowHtml(g, day)} <a href="#/help?s=fert">Fertilizer guide</a></small>` : ''}
       <small class="muted">ET₀ ${et0} mm × Kc ${n.k.kc.toFixed(2)} (${esc(n.k.stage)}${n.k.das != null && n.k.das >= 0 ? ', day ' + n.k.das : ''}) × ${S.settings.ghFactor} inside × ${S.settings.area} m² ÷ ${DRIP_EFF} drip efficiency</small></li>`;
   }).join('');
-  return `<div class="card water"><b>💧 Irrigation advice (from today's ET₀)</b>
-    <ul class="wxadv">${rows}${vpdLines}</ul>
-    <p class="wxcredit">An estimate to guide the team, not a rule — the supervisor decides. <a href="#/help?s=water">How is this worked out?</a></p></div>`;
+  return `<div class="water"><h3 class="bsub">💧 Water today</h3>
+    <ul class="wshort">${short}</ul>
+    <details class="more"><summary>Read more</summary>
+      <ul class="wxadv">${rows}${vpdLines}</ul>
+      <p class="wxcredit">An estimate to guide the team, not a rule — the supervisor decides. 🟢 plan matches · 🟠 more than needed · 🔴 less than needed. <a href="#/help?s=water">How is this worked out?</a></p>
+    </details></div>`;
 }
 
 function ghFilter(current, scope) {
   const ghs = ['all', ...S.settings.greenhouses];
   return `<div class="filters noprint">${ghs.map(g => `<button class="chip ${current === g ? 'on' : ''}" data-action="gh-filter" data-scope="${scope}" data-gh="${esc(g)}">${g === 'all' ? 'All greenhouses' : esc(g)}</button>`).join('')}</div>`;
 }
-function tilesHtml() {
-  return `<div class="tiles">${RECORD_TYPES.filter(t => !t.auto && !t.supOnly).map(t => `<a class="tile" style="--c:${t.color}" href="#/new/${t.key}"><span class="ico">${t.icon}</span>${esc(t.label)}</a>`).join('')}</div>`;
+/* The ✍️ Record block groups the forms by what they are about. Forms not listed fall into the last group. */
+const TILE_GROUPS = [
+  ['🌱', 'Crop & water', ['sowing', 'germination', 'irrigation', 'fertilizer', 'emitter', 'climate', 'cropwork']],
+  ['🛡️', 'Plant health', ['health', 'spray', 'photo', 'issue']],
+  ['🥒', 'Harvest & money', ['harvest', 'sale', 'mprice', 'input', 'expense']],
+  ['👥', 'People & notes', ['attendance', 'visitor', 'note']]
+];
+function tilesHtml(grouped) {
+  const types = RECORD_TYPES.filter(t => !t.auto && !t.supOnly);
+  const tile = t => `<a class="tile" style="--c:${t.color}" href="#/new/${t.key}"><span class="ico">${t.icon}</span>${esc(t.label)}</a>`;
+  if (!grouped) return `<div class="tiles">${types.map(tile).join('')}</div>`;
+  const used = new Set(TILE_GROUPS.flatMap(g => g[2]));
+  return TILE_GROUPS.map((g, i) => {
+    const list = types.filter(t => g[2].includes(t.key) || (i === TILE_GROUPS.length - 1 && !used.has(t.key)));
+    return list.length ? `<h3 class="bsub">${g[0]} ${g[1]}</h3><div class="tiles small">${list.map(tile).join('')}</div>` : '';
+  }).join('');
 }
 /* Tasks of one day under Morning / Noon / Afternoon headings; the session going on now is marked. */
 function sessionGroups(list, day) {
@@ -720,7 +787,7 @@ function renderRecords() {
 
 /* ---------- PICKER ---------- */
 function renderPicker() {
-  return `<h1>What do you want to record?</h1>${tilesHtml()}`;
+  return `<h1>What do you want to record?</h1>${tilesHtml(true)}`;
 }
 
 /* ---------- FORMS ---------- */
@@ -1203,6 +1270,67 @@ function renderCompanies() {
   <div class="chips">${chip('all', `<span>All</span> (${companyList().length})`)}${COMPANY_CATS.filter(c => counts[c[0]]).map(c => chip(c[0], `${c[1]} <span>${esc(c[2])}</span> (${counts[c[0]]})`)).join('')}</div>
   <div class="cogrid">${list.map(card).join('')}</div>
   <p class="hint">Know a good supplier, or found a wrong number? ${isSup() ? 'Use ＋ Add a company, or ✏️ on your own entries.' : 'Tell your supervisor — they can add it here.'}</p>`;
+}
+
+/* ---------- RESOURCES (training + our papers) ---------- */
+function renderResources() {
+  const own = records().filter(r => r.type === 'resource').sort((a, b) => b.createdAt - a.createdAt);
+  const ownPapers = own.filter(r => r.data.kind === 'Published paper');
+  const ownOther = own.filter(r => r.data.kind !== 'Published paper');
+  const ext = u => /^https?:/i.test(u);
+  const link = (u, label) => u ? `<a class="btn small" href="${esc(u)}"${ext(u) ? ' target="_blank" rel="noopener"' : ''}>${label}</a>` : '';
+  const ownCard = r => `<div class="card res"><b data-notr>🎓 ${esc(r.data.title)}</b> <span class="tag">${esc(r.data.kind || '')}</span>
+    ${r.data.note ? `<p class="pc-note" data-notr>${esc(r.data.note)}</p>` : ''}
+    <div class="row wrap cobtns">${link(r.data.url ? (ext(r.data.url) || r.data.url.startsWith('#') ? r.data.url : 'https://' + r.data.url) : '', '🔗 Open')}${canEdit(r) ? `<a class="btn small" href="#/edit/${encodeURIComponent(r.id)}">✏️</a>` : ''}</div>
+    <p class="hint" style="margin:.3rem 0 0">Added by ${esc(r.by || '')} · ${esc(niceDate(r.date))}</p></div>`;
+  return `
+  <div class="row"><h1 style="margin-right:auto">🎓 Resources</h1>${isSup() ? '<a class="btn small primary" href="#/new/resource">＋ Add a resource</a>' : ''}</div>
+  <p class="muted">Our own research from these greenhouses, and free training materials. The papers are open access (Creative Commons) — read them, share them, use them in training.</p>
+  <h2>📄 Our published research</h2>
+  ${PAPERS.map(p => `<div class="card paper">
+    <div class="cotags"><span class="tag">${p.tag}</span><span class="tag">${p.year}</span><span class="tag">Open access</span></div>
+    <h3 data-notr>${esc(p.title)}</h3>
+    <p class="hint" data-notr style="margin:.1rem 0">${esc(p.authors)} · <i>${esc(p.journal)}</i> ${p.year}; ${esc(p.cite)}</p>
+    <details class="more"><summary>What we found</summary><p data-notr>${esc(p.finding)}</p></details>
+    <div class="row wrap cobtns">${link(p.pdf, '📄 Read PDF')}${link(p.page, '🌐 Journal page')}${link('https://doi.org/' + p.doi, 'DOI')}</div>
+  </div>`).join('')}
+  ${ownPapers.map(ownCard).join('')}
+  <h2>📗 Training materials</h2>
+  <div class="reslist">${TRAINING.map(t => `<a class="card res reslink" href="${esc(t.url)}"${ext(t.url) ? ' target="_blank" rel="noopener"' : ''}>
+    <span class="resico">${t.icon}</span><span><b data-notr>${esc(t.title)}</b><small>${esc(t.note)}</small></span></a>`).join('')}</div>
+  ${ownOther.length ? `<h2>📌 Added by the supervisors</h2>${ownOther.map(ownCard).join('')}` : ''}
+  <p class="hint">PDFs open on the journal's website (internet needed). ${isSup() ? 'Add new papers, trainings or videos with ＋ Add a resource.' : 'Found a good manual or video? Tell your supervisor.'}</p>`;
+}
+
+/* ---------- MARKET PRICES ---------- */
+function renderMarket() {
+  const all = records().filter(r => r.type === 'mprice' && r.data.price !== '' && r.data.price != null).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  const crop = S.mkCrop || 'all';
+  const list = all.filter(r => crop === 'all' || r.data.crop === crop);
+  const crops = [...new Set(all.map(r => r.data.crop))];
+  // Latest price per crop + market + unit + currency, with the change since the one before.
+  const latest = {};
+  list.forEach(r => {
+    const k = [r.data.crop, r.data.market, r.data.unit || 'kg', r.data.currency, r.data.pricetype || ''].join('|');
+    if (!latest[k]) latest[k] = { r, prev: null }; else if (!latest[k].prev) latest[k].prev = r;
+  });
+  const rows = Object.values(latest).map(({ r, prev }) => {
+    const p = Number(r.data.price), q = prev ? Number(prev.data.price) : null;
+    const ch = q ? (p > q ? `<span class="bad-t">▲ ${Math.round((p - q) / q * 100)}%</span>` : p < q ? `<span class="ok-t">▼ ${Math.round((q - p) / q * 100)}%</span>` : '＝') : '';
+    return `<tr><td>${esc(r.data.crop)}</td><td>${esc(r.data.market)}<br><small>${esc((r.data.pricetype || '').split(' (')[0])}</small></td><td><b>${esc(String(r.data.price))} ${esc(r.data.currency)}</b>/${esc(r.data.unit || 'kg')}</td><td>${ch}</td><td>${esc(niceDate(r.date))}<br><small>${esc(r.by || '')}</small></td></tr>`;
+  }).join('');
+  const chip = (k, label) => `<button class="chip ${crop === k ? 'on' : ''}" data-action="mk-crop" data-v="${esc(k)}">${label}</button>`;
+  return `
+  <div class="row"><h1 style="margin-right:auto">📈 Market prices — Mogadishu</h1><a class="btn small primary" href="#/new/mprice">🏷️ Log a price</a></div>
+  <p class="muted">No free website gives daily vegetable prices for Mogadishu, so the team keeps its own: when you pass a market (or sell our cucumbers), log the price. Once a week is enough to see the trend.</p>
+  ${crops.length ? `<div class="chips">${chip('all', 'All')}${crops.map(c => chip(c, esc(c))).join('')}</div>` : ''}
+  ${rows ? `<div class="card" style="overflow-x:auto"><table class="data"><tr><th>Crop</th><th>Market</th><th>Latest price</th><th>Change</th><th>When</th></tr>${rows}</table>
+    <p class="hint">Change = compared with the price logged before it, same crop, market and unit. ▲ dearer · ▼ cheaper.</p></div>`
+    : '<div class="card muted">No prices logged yet. Tap 🏷️ Log a price — cucumber at Bakaara is a good start.</div>'}
+  ${list.length > 1 ? `<details class="more"><summary>All logged prices (${list.length})</summary><ul class="list">${list.slice(0, 60).map(recordRow).join('')}</ul></details>` : ''}
+  <h2>🌾 Official price data (staple foods)</h2>
+  <div class="reslist">${MARKET_SOURCES.map(t => `<a class="card res reslink" href="${esc(t.url)}" target="_blank" rel="noopener"><span class="resico">${t.icon}</span><span><b data-notr>${esc(t.title)}</b><small>${esc(t.note)}</small></span></a>`).join('')}</div>
+  <p class="hint">Also see <a href="#/companies">🏢 Agri companies</a> for buyers, and <a href="#/resources">🎓 Resources</a> — our study found buyers pay more for GAP tomatoes.</p>`;
 }
 
 /* ---------- SCHEDULE ---------- */
@@ -1747,6 +1875,42 @@ function langSwitch() {
   return `<div class="langbar noprint" data-notr><span aria-hidden="true">🌐</span>${b('en', 'English')}${b('so', 'Soomaali')}</div>`;
 }
 
+/* ---------- Day / night mode. 'auto' follows the phone's own setting. ---------- */
+function themePref() { return localStorage.getItem('theme') || 'auto'; }
+function themeNow() { const p = themePref(); return p === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : p; }
+function applyTheme() {
+  const t = themeNow();
+  document.documentElement.dataset.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === 'dark' ? '#0f1712' : '#1b5e20';
+  const b = $('#themeBtn'); if (b) { b.textContent = t === 'dark' ? '☀️' : '🌙'; b.title = t === 'dark' ? 'Day mode' : 'Night mode'; }
+}
+function themeSwitch() {
+  const p = themePref();
+  const b = (v, label) => `<button type="button" class="chip ${p === v ? 'on' : ''}" data-action="set-theme" data-t="${v}">${label}</button>`;
+  return `<div class="langbar noprint">${b('light', '☀️ Day')}${b('dark', '🌙 Night')}${b('auto', '📱 Same as phone')}</div>`;
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themePref() === 'auto') applyTheme(); });
+
+/* Each part of the app has its own colour (top bar and headings). */
+const SECTION_OF = { today: 'farm', '': 'farm', schedule: 'tasks', task: 'tasks', template: 'tasks', team: 'tasks',
+  records: 'record', new: 'record', edit: 'record', view: 'record',
+  photos: 'tools', pests: 'tools', learn: 'tools', resources: 'tools', help: 'tools',
+  market: 'market', companies: 'market', budget: 'market', reports: 'reports', settings: 'settings' };
+
+/* The footer on every screen: where we are and who to call. */
+function footerHtml() {
+  const tel = HELP_CONTACT.phone.replace(/\D/g, '');
+  return `<footer class="appfoot noprint">
+    <div class="ft-place"><b>📍 SNU-FAES</b> · Gaheyr Campus · Afgoye Road, Mogadishu</div>
+    <div class="ft-contact">
+      <a href="tel:+${tel}">📞 ${esc(phoneNice(HELP_CONTACT.phone))}</a>
+      <a href="https://wa.me/${tel}" target="_blank" rel="noopener">💬 WhatsApp</a>
+      <a href="mailto:${esc(HELP_CONTACT.email)}">✉️ ${esc(HELP_CONTACT.email)}</a>
+    </div>
+    <div class="ft-small">${esc(HELP_CONTACT.name)} · ${esc(HELP_CONTACT.role)} · SNU Greenhouse Records v${APP_VERSION}</div>
+  </footer>`;
+}
+
 /* ---------- ACCOUNT (everyone) ---------- */
 function accountCard() {
   const s = S.settings;
@@ -1756,6 +1920,7 @@ function accountCard() {
       <br><small>${s.expires ? 'Access until ' + esc(niceDate(s.expires)) : 'No end date'}</small></div>
     <span class="spacer"></span><button class="btn small danger" data-action="logout">Log out</button></div>
     <div class="row" style="margin-top:.6rem"><b>Language</b>${langSwitch()}</div>
+    <div class="row wrap" style="margin-top:.4rem"><b>Screen</b>${themeSwitch()}</div>
     <details style="margin-top:.8rem"><summary>✏️ Edit my profile (name and photo)</summary>
       <form data-form="profile" style="margin-top:.6rem">
         <div class="row">${avatarHtml(s.user, s.photo, 'big" data-avatar-prev="1')}
@@ -2396,6 +2561,9 @@ document.addEventListener('click', async e => {
     }
     case 'pest-sym': S.pestSym = el.dataset.v; route(); break;
     case 'co-cat': S.coCat = el.dataset.v; route(); break;
+    case 'set-theme': localStorage.setItem('theme', el.dataset.t); applyTheme(); route(); break;
+    case 'theme-toggle': localStorage.setItem('theme', themeNow() === 'dark' ? 'light' : 'dark'); applyTheme(); break;
+    case 'mk-crop': S.mkCrop = el.dataset.v; route(); break;
     case 'pest-record': {
       const p = PEST_BY_KEY[el.dataset.k];
       sessionStorage.setItem('formPrefill', JSON.stringify({ issues: [p.issue], issueOther: p.name }));
