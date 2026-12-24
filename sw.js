@@ -1,17 +1,20 @@
 ﻿/* Service worker: makes the app open with no internet, retries sync in the background,
    and shows a daily task summary where the phone supports periodic background sync. */
 
-const CACHE = 'snu-records-v1.8.0';
+const CACHE = 'snu-records-v1.8.1';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/config.js', 'js/schema.js', 'js/db.js', 'js/tasks.js', 'js/sync.js', 'js/i18n.js', 'js/learn.js', 'js/companies.js', 'js/resources.js', 'js/app.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'
 ];
 
-importScripts('js/config.js', 'js/schema.js', 'js/db.js', 'js/tasks.js', 'js/sync.js');
+// resources.js must come before schema.js: the Market price form uses its market and crop lists.
+importScripts('js/config.js', 'js/resources.js', 'js/schema.js', 'js/db.js', 'js/tasks.js', 'js/sync.js');
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' = take the files from the server, never from the browser's own 10-minute store,
+  // so a new version never starts with old files.
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -26,7 +29,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith(caches.open(CACHE).then(async cache => {
     const cached = await cache.match(e.request, { ignoreSearch: true });
-    const network = fetch(e.request).then(res => {
+    // 'no-cache' = always ask the server whether the file changed (a tiny check when it did not).
+    const network = fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
       if (res && res.ok) cache.put(e.request, res.clone());
       return res;
     }).catch(() => cached || (e.request.mode === 'navigate' ? cache.match('index.html') : Response.error()));
