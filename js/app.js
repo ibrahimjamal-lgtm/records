@@ -1,7 +1,7 @@
 ﻿/* SNU Greenhouse Farm Records — user interface.
    Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
 
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.8.2';
 // Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
 const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
 const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
@@ -389,7 +389,7 @@ function renderForgot(kind) {
       <button class="btn primary" type="submit">Save new password</button>
     </form></details>` : `
   <div class="card">
-    <p><b>Usernames look like this:</b> first name + dot + the last digits of your student ID, for example <b>asad.948</b>. The main supervisor's username is their <b>e-mail address</b>. The username is also in the WhatsApp message you got with your login.</p>
+    <p><b>Usernames look like this:</b> first name + dot + the last digits of your student ID, for example <b>amina.123</b>. The main supervisor's username is their <b>e-mail address</b>. The username is also in the WhatsApp message you got with your login.</p>
     <p>Still not sure? Type your <b>student ID, phone number or e-mail</b>. If an e-mail is saved for your login, the username is sent there, and the main supervisor is told.</p>
     <form data-form="forgot" data-kind="username">
       <div class="field"><label class="req" for="fg_who">Student ID, phone or e-mail</label><input id="fg_who" name="who" type="text" autocapitalize="none" spellcheck="false" required></div>
@@ -1908,6 +1908,7 @@ function footerHtml() {
       <a href="mailto:${esc(HELP_CONTACT.email)}">✉️ ${esc(HELP_CONTACT.email)}</a>
     </div>
     <div class="ft-small">${esc(HELP_CONTACT.name)} · ${esc(HELP_CONTACT.role)} · SNU Greenhouse Records v${APP_VERSION}</div>
+    <div class="ft-small ft-copy">© 2026 SNU-FAES, Somali National University. All rights reserved.</div>
   </footer>`;
 }
 
@@ -2339,7 +2340,7 @@ function renderHelp() {
     <li>Daily routine for the whole team (irrigation, climate reading, hygiene) → 👥 Everyone, Repeat: Every day.</li>
     <li>The leader can change or delete only the tasks the leader made. Everyone records their own work as usual.</li></ul>`)}
   ${sec('login', '🔐 Logins, passwords and safety', `<ul>
-    <li><b>Forgot your username?</b> On the login screen tap <b>Forgot username?</b>. Usernames look like <b>firstname.ID</b> (e.g. asad.948); the main supervisor's is their e-mail. You can also type your student ID, phone or e-mail to get it by e-mail.</li>
+    <li><b>Forgot your username?</b> On the login screen tap <b>Forgot username?</b>. Usernames look like <b>firstname.ID</b> (e.g. amina.123); the main supervisor's is their e-mail. You can also type your student ID, phone or e-mail to get it by e-mail.</li>
     <li><b>Forgot your password?</b> Tap <b>Forgot password?</b> and type your username: the main supervisor is told and sends you a new one. The main supervisor gets a 6-digit code by e-mail instead.</li>
     <li><b>Wrong passwords:</b> after 5 wrong tries the login waits 5 minutes. After 5 such waits in a row it is <b>blocked</b> until the main supervisor unblocks it.</li>
     <li>When you change your password, the main supervisor is told (and you get an e-mail if one is saved for you). If you did not change it, tell the supervisor at once.</li>

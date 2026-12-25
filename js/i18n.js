@@ -366,6 +366,7 @@ const SO = {
   'No prices logged yet. Tap 🏷️ Log a price — cucumber at Bakaara is a good start.': 'Weli qiime lama qorin. Taabo 🏷️ Qor qiime — qajaarka Bakaara waa bilow wanaagsan.',
   'Change = compared with the price logged before it, same crop, market and unit. ▲ dearer · ▼ cheaper.': 'Isbeddel = marka la barbar dhigo qiimihii ka horreeyay, isla dalag, suuq iyo cabbir. ▲ qaali · ▼ jaban.',
   'Cucumber': 'Qajaar', 'Tomato': 'Yaanyo', 'Sweet pepper': 'Basbaas macaan', 'Hot pepper': 'Basbaas kulul', 'Onion': 'Basal', 'Watermelon': 'Qare', 'Lettuce': 'Saladh', 'Other': 'Kale',
+  '© 2026 SNU-FAES, Somali National University. All rights reserved.': '© 2026 SNU-FAES, Jaamacadda Ummadda Soomaaliyeed. Xuquuqda oo dhan way dhowran tahay.',
   'Update the app now': 'Cusboonaysii app-ka hadda', 'Updating the app…': 'App-ka waa la cusboonaysiinayaa…', 'You need internet to update the app.': 'Waxaad u baahan tahay internet si aad u cusboonaysiiso app-ka.',
   'Farm gate (our greenhouses)': 'Albaabka beerta (aqal-dhirteena)', 'sack': 'jawaan', 'piece': 'xabbo', 'box / carton': 'sanduuq / kartoon'
 };
