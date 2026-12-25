@@ -21,6 +21,13 @@ const BUDGET_LINES = [
   { key: 'other', label: 'Other', plan: 'pOther', planLabel: 'Planned: other (US$)', input: [], expense: [] }   // everything else
 ];
 
+/* Season price scenarios (US$ per kg). The supervisor can change them in each season budget plan. */
+const PRICE_SCENARIOS = [
+  { key: 'priceLow', icon: '📉', label: 'Low (bad market)', def: 0.25 },
+  { key: 'expPrice', icon: '➖', label: 'Middle (normal market)', def: 0.5 },
+  { key: 'priceHigh', icon: '📈', label: 'High (good market)', def: 0.8 }
+];
+
 const RECORD_TYPES = [
   {
     key: 'sowing', label: 'Sowing / Planting', icon: '🌱', color: '#2e7d32',
@@ -233,7 +240,8 @@ const RECORD_TYPES = [
       { k: 'category', l: 'Category', t: 'select', o: ['Seed', 'Fertilizer', 'Pesticide', 'Water', 'Tools / equipment', 'Labour', 'Transport', 'Other'] },
       { k: 'qty', l: 'Quantity', t: 'number' },
       { k: 'unit', l: 'Unit', t: 'text', ph: 'kg, L, bottles…' },
-      { k: 'cost', l: 'Total cost (US$)', t: 'number' },
+      { k: 'unitCost', l: 'Price per unit (US$)', t: 'number', ph: 'fills in the total for you' },
+      { k: 'cost', l: 'Total cost (US$)', t: 'number', autoFrom: ['qty', 'unitCost'] },
       { k: 'supplier', l: 'Supplier', t: 'text' },
       { k: 'batch', l: 'Batch / lot no.', t: 'text' },
       { k: 'expiry', l: 'Expiry date', t: 'date' },
@@ -248,7 +256,9 @@ const RECORD_TYPES = [
     fields: [
       { k: 'category', l: 'Category', t: 'select', o: EXPENSE_CATS, req: true },
       { k: 'item', l: 'What was paid for', t: 'text', req: true, ph: 'e.g. 2 casual workers for weeding' },
-      { k: 'cost', l: 'Amount paid (US$)', t: 'number', req: true },
+      { k: 'qty', l: 'How many (workers, days, trips…)', t: 'number', ph: 'optional' },
+      { k: 'unitCost', l: 'Price for each (US$)', t: 'number', ph: 'fills in the amount for you' },
+      { k: 'cost', l: 'Amount paid (US$)', t: 'number', req: true, autoFrom: ['qty', 'unitCost'] },
       { k: 'paidTo', l: 'Paid to', t: 'text' },
       { k: 'payment', l: 'Payment method', t: 'chips1', o: ['EVC Plus', 'Cash', 'Bank', 'Other'], def: 'EVC Plus' },
       { k: 'receipt', l: 'Receipt / reference no.', t: 'text' },
@@ -265,11 +275,16 @@ const RECORD_TYPES = [
       { k: 'start', l: 'Season start', t: 'date', req: true },
       { k: 'end', l: 'Season end', t: 'date', req: true },
       ...BUDGET_LINES.map(b => ({ k: b.plan, l: b.planLabel, t: 'number' })),
+      { k: 'planTotal', l: 'Total planned costs', t: 'computed', calc: 'planTotal' },
       { k: 'expKg', l: 'Expected harvest sold (kg)', t: 'number' },
-      { k: 'expPrice', l: 'Expected price (US$ per kg)', t: 'number', def: 0.4 },
+      // Three price scenarios for the season: a bad market, a normal one and a good one.
+      { k: 'priceLow', l: '📉 Low price — bad market (US$ per kg)', t: 'number', def: PRICE_SCENARIOS[0].def },
+      { k: 'expPrice', l: '➖ Middle price — normal market (US$ per kg)', t: 'number', def: PRICE_SCENARIOS[1].def },
+      { k: 'priceHigh', l: '📈 High price — good market (US$ per kg)', t: 'number', def: PRICE_SCENARIOS[2].def },
+      { k: 'scenarios', l: 'Season forecast: income and profit', t: 'computed', calc: 'planScenarios' },
       { k: 'notes', l: 'Notes', t: 'textarea' }
     ],
-    summary: r => `${r.season || ''} · ${r.start || ''} → ${r.end || ''}`
+    summary: r => `${r.season || ''} · ${r.start || ''} → ${r.end || ''}${r.planTotal && r.planTotal !== '–' ? ' · ' + r.planTotal : ''}`
   },
   {
     key: 'issue', label: 'Problem / Maintenance', icon: '🔧', color: '#6d4c41',

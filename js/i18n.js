@@ -367,6 +367,20 @@ const SO = {
   'Change = compared with the price logged before it, same crop, market and unit. ▲ dearer · ▼ cheaper.': 'Isbeddel = marka la barbar dhigo qiimihii ka horreeyay, isla dalag, suuq iyo cabbir. ▲ qaali · ▼ jaban.',
   'Cucumber': 'Qajaar', 'Tomato': 'Yaanyo', 'Sweet pepper': 'Basbaas macaan', 'Hot pepper': 'Basbaas kulul', 'Onion': 'Basal', 'Watermelon': 'Qare', 'Lettuce': 'Saladh', 'Other': 'Kale',
   '© 2026 SNU-FAES, Somali National University. All rights reserved.': '© 2026 SNU-FAES, Jaamacadda Ummadda Soomaaliyeed. Xuquuqda oo dhan way dhowran tahay.',
+  /* ---- v1.9: glance strip, budget scenarios ---- */
+  'tasks done': 'hawlo la qabtay', 'recorded today': 'maanta la qoray', 'open problems': 'dhibaatooyin furan', 'Safe': 'Ammaan', 'to harvest': 'in la gooso', 'harvest from': 'goosasho laga bilaabo',
+  'Total planned costs': 'Wadarta kharashka la qorsheeyay', 'Season forecast: income and profit': 'Saadaasha xilliga: dakhli iyo faa\'iido',
+  '📉 Low price — bad market (US$ per kg)': '📉 Qiime hoose — suuq xun (US$ halkii kg)', '➖ Middle price — normal market (US$ per kg)': '➖ Qiime dhexe — suuq caadi ah (US$ halkii kg)',
+  '📈 High price — good market (US$ per kg)': '📈 Qiime sare — suuq wanaagsan (US$ halkii kg)', 'Low (bad market)': 'Hoose (suuq xun)', 'Middle (normal market)': 'Dhexe (suuq caadi ah)', 'High (good market)': 'Sare (suuq wanaagsan)',
+  'Market': 'Suuqa', 'Price/kg': 'Qiimaha/kg', 'Income': 'Dakhli', 'Profit': 'Faa\'iido', '🔮 Season forecast — 3 price scenarios': '🔮 Saadaasha xilliga — 3 xaaladood oo qiime',
+  '📋 From the plan': '📋 Qorshaha', '🥒 From the harvest so far': '🥒 Goosashada ilaa hadda', 'No harvest recorded in this period yet.': 'Weli goosasho lama diiwaangelin muddadan.',
+  'Enter the expected harvest (kg) to see the forecast': 'Geli goosashada la filayo (kg) si aad u aragto saadaasha', 'Enter the planned costs above to see the profit.': 'Geli kharashka la qorsheeyay kor si aad u aragto faa\'iidada.',
+  'Prices per kg:': 'Qiimaha halkii kg:', 'from the season plan': 'qorshaha xilliga laga soo qaaday', 'standard prices — change them in the season plan': 'qiimayaal caadi ah — ka beddel qorshaha xilliga',
+  'Everything here is worked out automatically from the records.': 'Wax walba halkan si toos ah ayaa looga xisaabiyaa diiwaannada.',
+  'expected': 'la filayo', 'costs spent so far (no plan)': 'kharashka ilaa hadda (qorshe ma jiro)', 'planned costs': 'kharashka la qorsheeyay', 'good harvest': 'goosasho wanaagsan', 'costs spent': 'kharashka la bixiyay',
+  '⚖️ Break-even price per kg:': '⚖️ Qiimaha khasaare la\'aanta ah (halkii kg):',
+  'Price per unit (US$)': 'Qiimaha halkii (US$)', 'fills in the total for you': 'wadarta ayuu kuu buuxinayaa', 'How many (workers, days, trips…)': 'Immisa (shaqaale, maalmo, safarro…)',
+  'Price for each (US$)': 'Qiimaha mid kasta (US$)', 'fills in the amount for you': 'lacagta ayuu kuu buuxinayaa', 'optional': 'ikhtiyaari',
   'Update the app now': 'Cusboonaysii app-ka hadda', 'Updating the app…': 'App-ka waa la cusboonaysiinayaa…', 'You need internet to update the app.': 'Waxaad u baahan tahay internet si aad u cusboonaysiiso app-ka.',
   'Farm gate (our greenhouses)': 'Albaabka beerta (aqal-dhirteena)', 'sack': 'jawaan', 'piece': 'xabbo', 'box / carton': 'sanduuq / kartoon'
 };

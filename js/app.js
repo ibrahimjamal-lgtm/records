@@ -1,7 +1,7 @@
 ﻿/* SNU Greenhouse Farm Records — user interface.
    Screens: Today · Records · New record · Tasks (schedule) · Reports · Settings. */
 
-const APP_VERSION = '1.8.2';
+const APP_VERSION = '1.9.0';
 // Who to contact for help: shown on the login screen, in the Guide, in Settings and in login messages.
 const HELP_CONTACT = { name: 'Ibrahim Jamal', role: 'Main supervisor', email: 'ibrahimjamal@snu.edu.so', phone: '+252616770844' };
 const S = { settings: null, items: [], reg: null, recFilter: { type: 'all', gh: 'all', q: '' }, schedDay: null, repPeriod: 'week', repGh: 'all' };
@@ -532,6 +532,12 @@ function renderToday() {
     ${isSup() || isLeader() ? '<a class="btn small" href="#/team">👥 Team</a>' : ''}
   </div>
   ${ghFilter(gh, 'today')}
+  <div class="glance">
+    <a class="gl ${todays.length && doneCount === todays.length ? 'ok' : ''}" href="#/schedule"><span class="gi">✅</span><b>${doneCount}/${todays.length}</b><small>tasks done</small></a>
+    <a class="gl" href="#/records"><span class="gi">📒</span><b>${todayRecs.length}</b><small>recorded today</small></a>
+    <a class="gl ${openIssues.length ? 'bad' : 'ok'}" href="#/records?type=issue"><span class="gi">🔧</span><b>${openIssues.length}</b><small>open problems</small></a>
+    <a class="gl ${phi.length ? 'bad' : 'ok'}" href="#/records?type=spray"><span class="gi">🛡️</span><b>${phi.length ? esc(niceDate(phi.map(r => addDays(r.date, Number(r.data.phi))).sort().pop()).replace(/,? \d{4}$/, '')) : 'Safe'}</b><small>${phi.length ? 'harvest from' : 'to harvest'}</small></a>
+  </div>
   ${installBanner('today')}
   ${alerts}
 
@@ -971,6 +977,20 @@ function computeValue(calc, form, partial) {
   if (calc === 'saleAmount') {
     const kg = num(val('kg')), p = num(val('price'));
     return { text: kg == null || p == null ? '–' : 'US$ ' + (kg * p).toFixed(2), cls: '' };
+  }
+  if (calc === 'planTotal') {
+    const t = BUDGET_LINES.reduce((a, b) => a + (num(val(b.plan)) || 0), 0);
+    return { text: t ? money(t) : '–', cls: '', html: t ? `<b class="bigsum">${money(t)}</b>` : '–' };
+  }
+  if (calc === 'planScenarios') {
+    const cost = BUDGET_LINES.reduce((a, b) => a + (num(val(b.plan)) || 0), 0);
+    const kg = num(val('expKg'));
+    if (!kg) return { text: 'Enter the expected harvest (kg) to see the forecast', cls: '' };
+    const rows = PRICE_SCENARIOS.map(s => ({ ...s, price: num(val(s.key)) ?? s.def })).map(s => ({ ...s, income: kg * s.price, profit: kg * s.price - cost }));
+    const text = rows.map(s => `${s.label}: ${money(s.price)}/kg → income ${money(s.income)}, ${s.profit < 0 ? 'loss' : 'profit'} ${money(s.profit)}`).join(' · ') + (cost ? ` · break-even ${money(cost / kg)}/kg` : '');
+    const html = scenarioTable(rows.map(s => ({ ...s, kg, cost }))) +
+      (cost ? `<small>⚖️ Break-even price: <b>${money(cost / kg)}</b> per kg (below this price the season loses money).</small>` : '<small>Enter the planned costs above to see the profit.</small>');
+    return { text, cls: rows[0].profit < 0 ? 'warn' : '', html };
   }
   if (calc === 'vpd') {
     const parts = []; let worst = null;
@@ -1769,12 +1789,26 @@ function budgetData() {
   };
   d.profit = d.income - d.spent;
   d.plannedProfit = d.planned == null ? null : d.expIncome - d.planned;
+  // Price scenarios: the prices in the season plan(s), or the standard ones (0.25 / 0.5 / 0.8 US$ per kg).
+  const avg = (k, def) => { const v = plans.map(p => num(p.data[k])).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : def; };
+  d.prices = PRICE_SCENARIOS.map(s => ({ ...s, price: avg(s.key, s.def) }));
+  // Forecast 1 — the plan: expected kg against the planned costs.
+  d.scenPlan = d.expKg ? d.prices.map(s => ({ ...s, kg: d.expKg, cost: d.planned ?? d.spent })) : null;
+  // Forecast 2 — so far: everything harvested (minus rejects) against what was really spent.
+  const goodKg = Math.max(0, d.harvKg - d.rejectedKg);
+  d.scenNow = goodKg ? d.prices.map(s => ({ ...s, kg: goodKg, cost: d.spent })) : null;
   // Month by month.
   const months = {};
   costs.forEach(r => { const m = r.date.slice(0, 7); (months[m] = months[m] || { cost: 0, income: 0 }).cost += costOf(r) * share(r); });
   paid.forEach(r => { const m = r.date.slice(0, 7); (months[m] = months[m] || { cost: 0, income: 0 }).income += (Number(r.data.kg) || 0) * (Number(r.data.price) || 0) * share(r); });
   d.months = Object.keys(months).sort().map(m => ({ m, ...months[m] }));
   return d;
+}
+/* Low / middle / high price table. rows: [{ icon, label, price, kg, cost }] */
+function scenarioTable(rows) {
+  return `<table class="data scen"><tr><th>Market</th><th>Price/kg</th><th>Income</th><th>Profit</th></tr>
+    ${rows.map(s => { const inc = s.kg * s.price, p = inc - s.cost; return `<tr class="${p < 0 ? 'neg' : 'pos'}"><td>${s.icon} ${esc(s.label)}</td><td>${money(s.price)}</td><td>${money(inc)}</td><td><b>${money(p)}</b></td></tr>`; }).join('')}
+  </table>`;
 }
 function renderBudget() {
   const d = budgetData();
@@ -1795,6 +1829,18 @@ function renderBudget() {
     <div class="stat"><small>🥒 Cost per kg harvested</small><b>${d.harvKg ? money(d.spent / d.harvKg) : '–'}</b><small>${fmt(d.harvKg)} kg harvested</small></div>
     <div class="stat"><small>⚖️ Break-even price</small><b>${d.soldKg ? money(d.spent / d.soldKg) : '–'}</b><small>per kg sold · now ${d.soldKg ? money(d.income / d.soldKg) : '–'}</small></div>
   </div>
+  <h2>🔮 Season forecast — 3 price scenarios</h2>
+  <div class="scengrid">
+    <div class="card"><h3>📋 From the plan</h3>
+      ${d.scenPlan ? `<p class="muted">${fmt(d.expKg)} kg <span>expected</span> · <span>${d.planned == null ? 'costs spent so far (no plan)' : 'planned costs'}</span> ${money(d.scenPlan[0].cost)}</p>${scenarioTable(d.scenPlan)}
+        ${d.scenPlan[0].cost ? `<p class="hint"><span>⚖️ Break-even price per kg:</span> ${money(d.scenPlan[0].cost / d.expKg)}</p>` : ''}`
+        : `<p class="muted">Add the expected harvest (kg) in the <a href="#/new/budget">season budget plan</a> to see this forecast.</p>`}</div>
+    <div class="card"><h3>🥒 From the harvest so far</h3>
+      ${d.scenNow ? `<p class="muted">${fmt(d.scenNow[0].kg)} kg <span>good harvest</span> · <span>costs spent</span> ${money(d.spent)}</p>${scenarioTable(d.scenNow)}
+        ${d.spent ? `<p class="hint"><span>⚖️ Break-even price per kg:</span> ${money(d.spent / d.scenNow[0].kg)}</p>` : ''}`
+        : '<p class="muted">No harvest recorded in this period yet.</p>'}</div>
+  </div>
+  <p class="hint"><span>Prices per kg:</span> ${d.prices.map(s => `${s.icon} <span>${esc(s.label)}</span> ${money(s.price)}`).join(' · ')} · <span>${d.plans.length ? 'from the season plan' : 'standard prices — change them in the season plan'}</span>. <span>Everything here is worked out automatically from the records.</span></p>
   <h2>Costs by budget line</h2>
   <div class="card scrollx"><table class="data budget">
     <tr><th>Line</th><th>Planned</th><th>Spent</th><th>Left</th></tr>
@@ -1836,7 +1882,12 @@ function exportBudget() {
   rows.push(['Total', n2(d.planned), n2(d.spent), d.planned == null ? '' : n2(d.planned - d.spent)], [],
     ['', 'Expected', 'Actual'], ['Income (US$)', n2(d.expIncome), n2(d.income)], ['Sold (kg)', d.expKg ?? '', n2(d.soldKg)],
     ['Profit (US$)', n2(d.plannedProfit), n2(d.profit)], ['Harvested (kg)', '', n2(d.harvKg)], ['Given away, sadaqo (kg)', '', n2(d.sadaqoKg)], ['Wasted (kg)', '', n2(d.wastedKg)], [],
-    ['Month', 'Income (US$)', 'Costs (US$)', 'Profit (US$)']);
+    ['Season forecast', 'Price (US$/kg)', 'Income from plan (US$)', 'Profit from plan (US$)', 'Income from harvest so far (US$)', 'Profit from harvest so far (US$)']);
+  d.prices.forEach((s, i) => {
+    const P = d.scenPlan && d.scenPlan[i], N = d.scenNow && d.scenNow[i];
+    rows.push([s.label, n2(s.price), P ? n2(P.kg * P.price) : '', P ? n2(P.kg * P.price - P.cost) : '', N ? n2(N.kg * N.price) : '', N ? n2(N.kg * N.price - N.cost) : '']);
+  });
+  rows.push([], ['Month', 'Income (US$)', 'Costs (US$)', 'Profit (US$)']);
   d.months.forEach(x => rows.push([x.m, n2(x.income), n2(x.cost), n2(x.income - x.cost)]));
   rows.push([], ['Date', 'Greenhouse', 'Type', 'Category', 'What', 'US$', 'Share counted', 'Recorded by']);
   d.costs.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(r => rows.push([r.date, r.gh, (TYPE_BY_KEY[r.type] || {}).label, r.data.category || '', r.data.item || '', n2(costOf(r)), n2(costOf(r) * ghShare(r, d.gh)), r.by]));
@@ -2756,7 +2807,14 @@ document.addEventListener('input', e => {
     document.querySelectorAll('.cocard').forEach(c => { c.hidden = !!q && !c.dataset.s.includes(q); });
     return;
   }
-  if (e.target.closest('form[data-form="record"]')) refreshComputed();
+  if (e.target.closest('form[data-form="record"]')) {
+    // Quantity × price each → fill in the total (it can still be changed by hand afterwards).
+    if (F && e.target.name) F.type.fields.filter(f => f.autoFrom && f.autoFrom.includes(e.target.name)).forEach(f => {
+      const form = e.target.form, [a, b] = f.autoFrom.map(k => num(form.elements[k] && form.elements[k].value));
+      if (a != null && b != null && form.elements[f.k]) form.elements[f.k].value = Math.round(a * b * 100) / 100;
+    });
+    refreshComputed();
+  }
   // New login: make the username from the name and student ID as they are typed.
   const uf = e.target.closest('form[data-form="adduser"][data-mode="new"]');
   if (uf && e.target.matches('[data-gen]')) uf.elements.username.value = makeUsername(uf.elements.name.value, uf.elements.studentId.value);
